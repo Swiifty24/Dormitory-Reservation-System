@@ -1,3 +1,4 @@
 db.php
+backup-*.sql
 .DS_Store
 Thumbs.db

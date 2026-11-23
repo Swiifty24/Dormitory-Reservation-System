@@ -1,29 +1,53 @@
 <?php
-session_start();
+require_once __DIR__ . '/../includes/auth.php';
 
-// If already logged in, go straight to dashboard
-if (!empty($_SESSION['admin_logged_in'])) {
-    header('Location: index.php');
+// Already signed in as an admin? Go straight to the dashboard.
+$existingUser = current_user();
+if ($existingUser && $existingUser['role'] === 'admin') {
+    header('Location: overview.php');
     exit;
 }
 
-// ─── Hardcoded credentials (change these or move to DB later) ───
-$ADMIN_USER = 'admin';
-$ADMIN_PASS = 'admin123';
+$pdo = null;
+try {
+    require __DIR__ . '/../db.php';
+} catch (Throwable $e) {
+    error_log('Admin login database error: ' . $e->getMessage());
+}
 
 $error = '';
+$email = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $user = trim($_POST['username'] ?? '');
-    $pass = $_POST['password'] ?? '';
+    $email = trim($_POST['email'] ?? '');
+    $password = $_POST['password'] ?? '';
 
-    if ($user === $ADMIN_USER && $pass === $ADMIN_PASS) {
-        $_SESSION['admin_logged_in'] = true;
-        $_SESSION['admin_user']      = $user;
-        header('Location: index.php');
-        exit;
+    if (!csrf_verify($_POST['csrf_token'] ?? null)) {
+        $error = 'Invalid request security token. Please try again.';
+    } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL) || $password === '') {
+        $error = 'Invalid email or password.';
+    } elseif (!$pdo) {
+        $error = 'Sign-in is temporarily unavailable. Please try again later.';
     } else {
-        $error = 'Invalid username or password.';
+        try {
+            $stmt = $pdo->prepare('SELECT id, password_hash, role FROM users WHERE email = ?');
+            $stmt->execute([$email]);
+            $user = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            // Same message for a bad email, bad password or a non-admin account.
+            if (!$user || $user['role'] !== 'admin' || !password_verify($password, $user['password_hash'])) {
+                $error = 'Invalid email or password.';
+            } else {
+                session_regenerate_id(true);
+                $_SESSION['user_id'] = (int)$user['id'];
+                $_SESSION['role'] = 'admin';
+                header('Location: overview.php');
+                exit;
+            }
+        } catch (Throwable $e) {
+            error_log('Admin login failed: ' . $e->getMessage());
+            $error = 'Sign-in is temporarily unavailable. Please try again later.';
+        }
     }
 }
 ?>
@@ -205,6 +229,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             vertical-align: -2px;
             margin-right: .25rem;
         }
+
+        @media (max-width: 480px) {
+            body { padding: 1rem; align-items: flex-start; }
+            .login-card { padding: 1.75rem 1.25rem; }
+            .login-brand { margin-bottom: 1.25rem; }
+        }
     </style>
 </head>
 <body>
@@ -227,14 +257,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
 
             <?php if ($error): ?>
-                <div class="login-error"><?= htmlspecialchars($error) ?></div>
+                <div class="login-error"><?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?></div>
             <?php endif; ?>
 
             <form method="POST" action="">
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                 <div class="form-group">
-                    <label for="username">Username</label>
-                    <input type="text" id="username" name="username" placeholder="Enter your username"
-                           value="<?= htmlspecialchars($_POST['username'] ?? '') ?>" required autofocus>
+                    <label for="email">Email</label>
+                    <input type="email" id="email" name="email" placeholder="Enter your email"
+                           value="<?= htmlspecialchars($email, ENT_QUOTES, 'UTF-8') ?>" required autofocus>
                 </div>
                 <div class="form-group">
                     <label for="password">Password</label>

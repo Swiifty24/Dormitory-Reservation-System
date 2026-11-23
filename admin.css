@@ -1,0 +1,79 @@
+:root {
+  --bg: #FFF8EC; --card: #FFFFFF; --line: #F3E3E8;
+  --pastel: #FFD1DC; --accent: #C2185B; --accent-dark: #AD1457; --accent-ink: #8E2250;
+  --text: #3D2B3A; --muted: #7A6470;
+  --r: 16px;                                /* one radius everywhere */
+  --s1: 8px; --s2: 16px; --s3: 24px; --s4: 40px;   /* spacing scale */
+}
+.ic { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.75;
+      stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.ic-lg { width: 28px; height: 28px; }
+
+.admin { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100vh; background: var(--bg); color: var(--text); }
+.side { background: var(--card); border-right: 1px solid var(--line); padding: var(--s2); }
+.side a { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 10px;
+          color: var(--text); text-decoration: none; }
+.side a.on { background: var(--pastel); color: var(--accent-ink); font-weight: 600; }
+.main { min-width: 0; padding: var(--s3) var(--s4); }
+
+/* Wide tables scroll inside their card instead of stretching the page */
+.table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); }
+.actions form { margin: 0; }
+
+.card, .stat { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: var(--s2) var(--s3); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--s2); margin-bottom: var(--s3); }
+.stat .ic { color: var(--accent); margin-bottom: var(--s1); }
+.stat b { display: block; font-size: 1.9rem; }
+
+.btn { display: inline-flex; gap: 8px; align-items: center; border: 0; cursor: pointer;
+       background: var(--accent); color: #fff; padding: 9px 18px; border-radius: 999px; font-weight: 600; }
+.btn:hover { background: var(--accent-dark); }
+.btn-soft { background: var(--pastel); color: var(--accent-ink); }
+.btn-soft:hover { background: #F7B9CA; }
+.btn .ic { width: 18px; height: 18px; }
+
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+th, td { padding: 12px; border-bottom: 1px solid var(--line); }
+
+.badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: .8rem; font-weight: 600; }
+.b-pending   { background: #FFF1B8; color: #7A5B00; }
+.b-approved, .b-available  { background: #D9F1E6; color: #1E6B4A; }
+.b-declined, .b-cancelled, .b-full { background: #FFD9D6; color: #9B2C2C; }
+.b-checked_in { background: #E3ECFA; color: #2F4C8A; }
+.b-completed { background: #ECE6F5; color: #5B4A8A; }
+.b-maintenance { background: #EFE8EB; color: var(--muted); }
+
+.bar { display: inline-block; width: 72px; height: 6px; border: 0; appearance: none; background: var(--line);
+       border-radius: 999px; overflow: hidden; vertical-align: middle; margin-left: var(--s1); }
+.bar::-webkit-progress-bar { background: var(--line); }
+.bar::-webkit-progress-value { background: var(--accent); border-radius: 999px; }
+.bar::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
+
+h1 { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s3); font-size: 1.6rem; }
+h1 .ic-lg { color: var(--accent); }
+
+input, select, textarea { padding: 10px 12px; border: 1px solid #E5CFD6; border-radius: 10px; background: #fff; font: inherit; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--pastel); border-color: var(--accent); }
+
+/* Tablet: sidebar becomes a scrollable top bar */
+@media (max-width: 900px) {
+  .admin { grid-template-columns: 1fr; }
+  .side { display: flex; gap: 4px; overflow-x: auto; border-right: 0;
+          border-bottom: 1px solid var(--line); padding: var(--s1);
+          position: sticky; top: 0; z-index: 5; }
+  .side a { flex: 0 0 auto; white-space: nowrap; }
+  .main { padding: var(--s3) var(--s2); }
+}
+
+/* Phone: tighter spacing and smaller controls */
+@media (max-width: 520px) {
+  .main { padding: var(--s2); }
+  .card, .stat { padding: var(--s2); }
+  h1 { font-size: 1.35rem; }
+  .btn { padding: 8px 14px; }
+  table { font-size: .9rem; }
+  th, td { padding: 10px 8px; }
+  .bar { width: 48px; }
+}

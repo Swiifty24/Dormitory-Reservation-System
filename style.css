@@ -1184,6 +1184,14 @@ img { max-width: 100%; height: auto; }
     border-color: var(--primary);
     background: #fff;
 }
+.form-message {
+    padding: .8rem 1rem;
+    border-radius: 8px;
+    margin-bottom: 1.2rem;
+    font-size: .92rem;
+}
+.form-message.ok  { background: #D9F1E6; color: #1E6B4A; border: 1px solid #BFE3D0; }
+.form-message.err { background: #FFD9D6; color: #9B2C2C; border: 1px solid #F7B9CA; }
 
 
 /* =============================================
