@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS reservations (
   status ENUM('pending','approved','cancelled') NOT NULL DEFAULT 'pending',
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (student_id) REFERENCES students(id),
-  FOREIGN KEY (room_id) REFERENCES rooms(id)
+FOREIGN KEY (room_id) REFERENCES rooms(id)
 );
 
 INSERT IGNORE INTO rooms (room_no, capacity) VALUES ('101', 2), ('102', 2), ('201', 4);

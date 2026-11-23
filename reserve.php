@@ -21,9 +21,9 @@ $title = "Emvy Dorm — Reserve";
 
     <!--  NAVBAR  -->
     <nav class="navbar">
-        <div class="nav-brand">
+        <a href="index.php" class="nav-brand">
             <span class="brand-accent">EMVY</span>
-        </div>
+        </a>
         <ul class="nav-links">
             <li><a href="index.php"   class="nav-link" data-i18n="nav.home">Home</a></li>
             <li><a href="rooms.php"   class="nav-link" data-i18n="nav.rooms">Rooms</a></li>
@@ -65,7 +65,7 @@ $title = "Emvy Dorm — Reserve";
     <!-- ===================== FOOTER ===================== -->
     <footer class="footer">
         <div class="container footer-inner">
-            <span class="brand-accent">EMVY</span>
+            <a href="index.php" class="brand-accent">EMVY</a>
             <p class="footer-copy">&copy; <?= date('Y') ?> Emvy Dormitory. <span data-i18n="footer.rights">All rights reserved.</span></p>
             <nav class="footer-links">
                 <a href="index.php"   data-i18n="nav.home">Home</a>

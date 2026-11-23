@@ -1,5 +1,40 @@
 <?php
 $title = "Emvy Dorm — Find your place, Book your space";
+
+/**
+ * Room list for the hero search suggestions.
+ * Tries the databases in order and falls back to static data if the DB
+ * is unreachable (so the home page never breaks because of the search).
+ */
+$SEARCH_DB_CONFIGS = [
+    ['host' => '192.168.1.190', 'db' => 'dormitory_system', 'user' => 'kali', 'pass' => '12345678'],
+    ['host' => '192.168.1.190', 'db' => 'dorm_db',          'user' => 'dorm', 'pass' => '12345678'],
+];
+$rooms = [
+    ['room' => '101', 'capacity' => 2, 'status' => 'Available'],
+    ['room' => '102', 'capacity' => 2, 'status' => 'Available'],
+    ['room' => '201', 'capacity' => 4, 'status' => 'Available'],
+];
+foreach ($SEARCH_DB_CONFIGS as $cfg) {
+    try {
+        $pdo = new PDO(
+            "mysql:host={$cfg['host']};dbname={$cfg['db']};charset=utf8mb4",
+            $cfg['user'],
+            $cfg['pass'],
+            [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 2]
+        );
+        $rows = $pdo->query("SELECT room_no, capacity, status FROM rooms ORDER BY room_no")->fetchAll(PDO::FETCH_ASSOC);
+        if ($rows) {
+            $rooms = [];
+            foreach ($rows as $r) {
+                $rooms[] = ['room' => $r['room_no'], 'capacity' => (int)$r['capacity'], 'status' => ucfirst($r['status'])];
+            }
+            break;
+        }
+    } catch (Exception $e) {
+        continue; // try next config, else keep fallback data
+    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -16,9 +51,9 @@ $title = "Emvy Dorm — Find your place, Book your space";
 
     <!--  NAVBAR  -->
     <nav class="navbar">
-        <div class="nav-brand">
+        <a href="index.php" class="nav-brand">
             <span class="brand-accent">EMVY</span>
-        </div>
+        </a>
         <ul class="nav-links" id="navLinks">
             <li><a href="index.php"   class="nav-link active" data-i18n="nav.home">Home</a></li>
             <li><a href="rooms.php"   class="nav-link" data-i18n="nav.rooms">Rooms</a></li>
@@ -29,7 +64,10 @@ $title = "Emvy Dorm — Find your place, Book your space";
         <!-- Language Changer -->
         <div class="lang-switcher" id="langSwitcher">
             <button class="lang-btn" id="langBtn" aria-haspopup="true" aria-expanded="false">
-                <span class="lang-flag" id="langFlag">🌐</span>
+                <svg class="lang-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>
+                </svg>
+                <span class="lang-flag" id="langFlag">🇺🇸</span>
                 <span class="lang-label" id="langLabel">EN</span>
                 <svg class="lang-caret" viewBox="0 0 10 6" width="10" height="6" aria-hidden="true">
                     <path d="M0 0l5 6 5-6z" fill="currentColor"/>
@@ -50,6 +88,14 @@ $title = "Emvy Dorm — Find your place, Book your space";
 
     <!-- ===================== HERO ===================== -->
     <section id="home" class="hero">
+        <!-- Sliding background carousel (behind tint, text and overlays) -->
+        <div class="hero-carousel" aria-hidden="true">
+            <div class="hero-track">
+                <img src="Images/bg3-web.jpg" alt="">
+                <img src="Images/bg4-web.jpg" alt="">
+                <img src="Images/bg5-web.jpg" alt="">
+            </div>
+        </div>
         <div class="hero-inner">
             <div class="hero-content">
                 <span class="hero-badge" data-i18n="hero.badge">🎓 Student Housing</span>
@@ -62,6 +108,15 @@ $title = "Emvy Dorm — Find your place, Book your space";
                     <a href="rooms.php"   class="btn btn-primary" data-i18n="hero.browseRooms">Browse Rooms</a>
                     <a href="reserve.php" class="btn btn-outline" data-i18n="hero.makeReservation">Make a Reservation</a>
                 </div>
+                <!-- Search bar: type to match rooms (from DB) and nearby places -->
+                <form class="hero-search" id="heroSearchForm" role="search" autocomplete="off">
+                    <span class="hero-search-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></svg>
+                    </span>
+                    <input type="text" id="heroSearch" data-i18n="search.placeholder"
+                           placeholder="Search rooms or places…" aria-label="Search rooms or places">
+                    <ul class="hero-search-suggestions" id="heroSearchSuggestions" role="listbox" aria-label="Search results"></ul>
+                </form>
                 <div class="hero-stats">
                     <div class="stat"><strong>3+</strong><span data-i18n="hero.stat.rooms">Rooms</span></div>
                     <div class="stat-divider"></div>
@@ -70,6 +125,12 @@ $title = "Emvy Dorm — Find your place, Book your space";
                     <div class="stat"><strong>24/7</strong><span data-i18n="hero.stat.support">Support</span></div>
                 </div>
             </div>
+        </div>
+        <!-- Slide dots (click to jump to a photo; also shows the current one) -->
+        <div class="hero-dots">
+            <button class="hero-dot active" aria-label="Show photo 1"></button>
+            <button class="hero-dot" aria-label="Show photo 2"></button>
+            <button class="hero-dot" aria-label="Show photo 3"></button>
         </div>
     </section>
 
@@ -106,7 +167,7 @@ $title = "Emvy Dorm — Find your place, Book your space";
     <!-- ===================== FOOTER ===================== -->
     <footer class="footer">
         <div class="container footer-inner">
-            <span class="brand-accent">EMVY</span>
+            <a href="index.php" class="brand-accent">EMVY</a>
             <p class="footer-copy">&copy; <?= date('Y') ?> Emvy Dormitory. <span data-i18n="footer.rights">All rights reserved.</span></p>
             <nav class="footer-links">
                 <a href="index.php"   data-i18n="nav.home">Home</a>
@@ -126,6 +187,14 @@ $title = "Emvy Dorm — Find your place, Book your space";
                 'nav.reserve': 'Reserve',
                 'nav.contact': 'Contact',
                 'nav.bookNow': 'Book Now',
+
+                'search.placeholder': 'Search rooms or places…',
+                'search.rooms':       'Rooms',
+                'search.places':      'Nearby places',
+                'search.noResults':   'No matching rooms or places found.',
+                'search.recent':      'Recent searches',
+                'search.recommended': 'Recommended',
+                'search.clear':       'Clear',
 
                 'hero.badge':          'Student Housing',
                 'hero.titleLine1':     'Find your place,',
@@ -188,6 +257,14 @@ $title = "Emvy Dorm — Find your place, Book your space";
                 'nav.contact': 'Makipag-ugnayan',
                 'nav.bookNow': 'Mag-book Na',
 
+                'search.placeholder': 'Maghanap ng mga silid o lugar…',
+                'search.rooms':       'Mga Silid',
+                'search.places':      'Mga kalapit na lugar',
+                'search.noResults':   'Walang katumbas na silid o lugar.',
+                'search.recent':      'Mga huling hinanap',
+                'search.recommended': 'Inirerekomenda',
+                'search.clear':       'Burahin',
+
                 'hero.badge':          '🎓 Tirahan ng Estudyante',
                 'hero.titleLine1':     'Hanapin ang iyong lugar,',
                 'hero.titleLine2':     'I-book ang iyong espasyo.',
@@ -248,6 +325,14 @@ $title = "Emvy Dorm — Find your place, Book your space";
                 'nav.reserve': 'Reservar',
                 'nav.contact': 'Contacto',
                 'nav.bookNow': 'Reservar Ya',
+
+                'search.placeholder': 'Busca un cuarto o lugar…',
+                'search.rooms':       'Mga Cuarto',
+                'search.places':      'Lugares cerca',
+                'search.noResults':   'No hay cuarto o lugar que hace match.',
+                'search.recent':      'Ultima busca',
+                'search.recommended': 'Recomendado',
+                'search.clear':       'Borrá',
 
                 'hero.badge':          '🎓 Vivienda para Estudiante',
                 'hero.titleLine1':     'Busca tu lugar,',
@@ -417,6 +502,235 @@ $title = "Emvy Dorm — Find your place, Book your space";
                     l.classList.toggle('active', current === 'home' || current === '');
                 }
             });
+        });
+        // ===================== HERO BACKGROUND CAROUSEL =====================
+        const heroTrack = document.querySelector('.hero-track');
+        const heroSlides = document.querySelectorAll('.hero-track img');
+        const heroDots   = document.querySelectorAll('.hero-dot');
+        const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        if (heroTrack && heroSlides.length) {
+            // Preload every slide so no slide-in ever reveals a blank frame
+            Promise.all(Array.from(heroSlides).map(img =>
+                img.complete ? Promise.resolve() : new Promise(res => { img.onload = img.onerror = res; })
+            )).then(() => {
+                let current = 0;
+                let timer = null;
+
+                function showSlide(next) {
+                    current = next;
+                    // Move the whole row of photos by (next * 100%) of the hero width
+                    heroTrack.style.transform = `translateX(-${next * 100}%)`;
+                    heroDots.forEach((dot, i) => dot.classList.toggle('active', i === next));
+                }
+
+                function tick() { showSlide((current + 1) % heroSlides.length); }
+                function startTimer()  { timer = setInterval(tick, 3500); }   // advance every 3.5s
+                function restartTimer(){ clearInterval(timer); startTimer(); }
+
+                // Click a dot to slide to that photo and restart the auto-cycle
+                heroDots.forEach((dot, i) => {
+                    dot.addEventListener('click', () => {
+                        showSlide(i);
+                        restartTimer();
+                    });
+                });
+
+                // Initial state, then go
+                showSlide(0);
+
+                // Reduced-motion users get a static photo but can still jump via dots
+                if (reduceMotion || heroSlides.length < 2) return;
+                startTimer();
+            });
+        }
+
+        // ===================== HERO SEARCH BAR =====================
+        const HERO_ROOMS = <?= json_encode($rooms) ?>;
+
+        /* Nearby places shown in the search dropdown.
+            TODO: edit these names to match your actual surroundings. */
+        const HERO_PLACES = [
+            'Ateneo de Zamboanga University',
+            'Zamboanga City Hall',
+            'Paseo del Mar',
+            'Canelar Barter Trade Center',
+            'Zamboanga City Medical Center',
+            'WMSU Main Campus',
+        ];
+
+        const searchInput = document.getElementById('heroSearch');
+        const searchForm  = document.getElementById('heroSearchForm');
+        const searchList  = document.getElementById('heroSearchSuggestions');
+        const t           = (key) => translations[currentLang][key];
+
+        /* Custom inline icons — plain black strokes, no emoji.
+            Colored to var(--primary) (#16111C) via .search-icon CSS. */
+        const svg = {
+            search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></svg>',
+            room:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/></svg>',
+            pin:    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>',
+            recent: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>',
+        };
+
+        function searchItems() {
+            const items = HERO_ROOMS.map(r => ({
+                type: 'room',  name: `Room ${r.room}`, icon: svg.room,
+                meta: `${r.capacity} pax · ${r.status}`,
+                label: `Room ${r.room}`, keyword: `room ${r.room} ${r.status} ${r.capacity}`,
+            }));
+            HERO_PLACES.forEach((p, i) => items.push({
+                type: 'place', name: p, icon: svg.pin, meta: `Place ${String(i + 1).padStart(2, '0')}`,
+                label: p, keyword: `place ${p}`,
+            }));
+            return items;
+        }
+
+        // ===================== RECENT SEARCHES =====================
+        // Saved in localStorage: [{ type: 'room'|'place'|'query', name: '...' }]
+        const RECENT_KEY = 'emvyRecentSearches';
+
+        function getRecents() {
+            try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || []; }
+            catch (e) { return []; }
+        }
+
+        function addRecent(item) {
+            const rec = getRecents().filter(r => !(r.type === item.type && r.name === item.name));
+            rec.unshift({ type: item.type, name: item.name });
+            localStorage.setItem(RECENT_KEY, JSON.stringify(rec.slice(0, 5)));
+        }
+
+        function clearRecents() {
+            localStorage.removeItem(RECENT_KEY);
+            renderSuggestions(searchInput.value);
+        }
+
+        // Rebuild a full suggestion row from a saved {type, name} record
+        function recentItem(r) {
+            if (r.type === 'query') {
+                return { type: 'query', name: r.name, label: r.name,
+                         icon: svg.recent, meta: '', keyword: r.name };
+            }
+            if (r.type === 'room') {
+                const room = HERO_ROOMS.find(x => `Room ${x.room}` === r.name);
+                if (!room) return null;   // room left the DB — drop it silently
+                return { type: 'room', name: r.name, label: r.name,
+                         icon: svg.room, meta: `${room.capacity} pax · ${room.status}`,
+                         keyword: `room ${r.room} ${room.status} ${room.capacity}` };
+            }
+            if (!HERO_PLACES.includes(r.name)) return null;
+            return { type: 'place', name: r.name, label: r.name,
+                     icon: svg.pin, meta: 'Place', keyword: `place ${r.name}` };
+        }
+
+        function renderSuggestions(q) {
+            const query = q.trim().toLowerCase();
+            const all   = searchItems();
+
+            searchList.innerHTML = '';
+
+            // Empty query → the user's recent searches if they have any,
+            // otherwise a curated "Recommended" menu
+            if (!query) {
+                const recents = getRecents().map(recentItem).filter(Boolean);
+                if (recents.length) {
+                    addGroup(t('search.recent'), recents, true);
+                } else {
+                    addGroup(t('search.recommended'), [
+                        ...all.filter(it => it.type === 'room'  && /Available/i.test(it.meta)).slice(0, 3),
+                        ...all.filter(it => it.type === 'place').slice(0, 3),
+                    ]);
+                }
+                searchList.classList.add('open');
+                return;
+            }
+
+            const matches = all.filter(it => it.keyword.toLowerCase().includes(query));
+            searchList.classList.add('open');
+
+            if (!matches.length) {
+                const empty = document.createElement('li');
+                empty.className = 'search-empty';
+                empty.textContent = t('search.noResults');
+                searchList.appendChild(empty);
+                return;
+            }
+
+            addGroup(t('search.rooms'),  matches.filter(m => m.type === 'room'));
+            addGroup(t('search.places'), matches.filter(m => m.type === 'place'));
+        }
+
+        function addGroup(label, arr, withClear = false) {
+            if (!arr.length) return;
+            const head = document.createElement('li');
+            head.className = 'search-group-label';
+            head.innerHTML = `<span>${label}</span>`
+                + (withClear ? `<button type="button" class="search-clear">${t('search.clear')}</button>` : '');
+            if (withClear) {
+                head.querySelector('.search-clear').addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    clearRecents();
+                });
+            }
+            searchList.appendChild(head);
+            arr.forEach(it => {
+                const li  = document.createElement('li');
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'search-suggestion';
+                btn.innerHTML = `<span class="search-icon">${it.icon}</span><span>${it.name}</span>`
+                    + (it.meta ? `<span class="search-meta">${it.meta}</span>` : '');
+                btn.addEventListener('click', () => pick(it));
+                li.appendChild(btn);
+                searchList.appendChild(li);
+            });
+        }
+
+        function pick(item) {
+            addRecent(item);
+            closeSuggestions();
+            searchInput.value = item.type === 'query' ? item.name : item.label;
+
+            if (item.type === 'query') {
+                window.location.href = `rooms.php?search=${encodeURIComponent(item.name)}`;
+            } else if (item.type === 'room') {
+                // Rooms page will read this parameter when real room cards land
+                window.location.href = `rooms.php?search=${encodeURIComponent(item.name.replace('Room ', ''))}`;
+            } else {
+                // Places open a Maps lookup so they work even without stored data
+                window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(item.name)}`, '_blank', 'noopener');
+            }
+        }
+
+        function closeSuggestions() { searchList.classList.remove('open'); }
+
+        searchInput.addEventListener('input',  () => renderSuggestions(searchInput.value));
+        // Focusing an empty input shows the full list as a starting menu
+        searchInput.addEventListener('focus',  () => renderSuggestions(searchInput.value));
+        searchInput.addEventListener('click',  (e) => e.stopPropagation());
+        searchInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') { closeSuggestions(); searchInput.blur(); }
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                const first = searchList.querySelector('.search-suggestion');
+                if (first) first.click();
+                closeSuggestions();
+            }
+        });
+        // Allow plain typing search: submit goes to rooms.php with the query
+        searchForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const q = searchInput.value.trim();
+            if (q) {
+                addRecent({ type: 'query', name: q });
+                window.location.href = `rooms.php?search=${encodeURIComponent(q)}`;
+            }
+        });
+
+        // Close the suggestions when clicking anywhere outside the search bar
+        document.addEventListener('click', (e) => {
+            if (!searchForm.contains(e.target)) closeSuggestions();
         });
     </script>
 
