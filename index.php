@@ -47,6 +47,7 @@ try {
                 <div class="hero-actions">
                     <a href="rooms.php"   class="btn btn-primary" data-i18n="hero.browseRooms">Browse Rooms</a>
                     <a href="reserve.php" class="btn btn-outline" data-i18n="hero.makeReservation">Make a Reservation</a>
+                    <a href="/login.php"  class="btn btn-outline" data-i18n="hero.getStarted">Get Started</a>
                 </div>
                 <!-- Search bar: type to match rooms (from DB) and nearby places -->
                 <form class="hero-search" id="heroSearchForm" role="search" autocomplete="off">

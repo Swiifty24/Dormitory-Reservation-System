@@ -56,7 +56,7 @@ $user = current_user();
                 </details>
               </li>
             <?php else: ?>
-              <li><a href="/admin/login.php" class="nav-link">Login</a></li>
+              <li><a href="/login.php" class="nav-link">Login</a></li>
             <?php endif; ?>
         </ul>
 

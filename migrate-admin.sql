@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS users (
   email      VARCHAR(100) NOT NULL,
   phone      VARCHAR(20)  NULL,
   password_hash VARCHAR(255) NOT NULL,
-  role       ENUM('user','admin') NOT NULL DEFAULT 'user',
+  role       ENUM('student','user','admin') NOT NULL DEFAULT 'student',
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT users_email_unique UNIQUE (email)
 );
@@ -16,6 +16,10 @@ CREATE TABLE IF NOT EXISTS users (
 ALTER TABLE users
   ADD COLUMN IF NOT EXISTS full_name VARCHAR(100) NOT NULL DEFAULT '' AFTER id,
   ADD COLUMN IF NOT EXISTS phone     VARCHAR(20)  NULL AFTER email;
+
+-- Old tables used ENUM('student','admin'); newer ones used ENUM('user','admin').
+ALTER TABLE users
+  MODIFY COLUMN role ENUM('student','user','admin') NOT NULL DEFAULT 'student';
 
 -- ── reservations: expand statuses + decision columns ──
 ALTER TABLE reservations

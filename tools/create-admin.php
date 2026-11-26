@@ -17,7 +17,7 @@ $hasLogin = isset($argv[2]);
 $login    = $hasLogin ? $argv[1] : normalize_login_identifier('admin');
 $password = $hasLogin ? $argv[2] : ($argv[1] ?? '');
 
-if (!valid_login_identifier($login)) {
+if (!valid_login_identifier($login) || strtolower(trim($login)) === TEST_USERNAME) {
     exit("Please use 'admin' or a valid email address.\n");
 }
 if ($password === '') {

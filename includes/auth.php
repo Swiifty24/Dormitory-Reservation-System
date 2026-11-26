@@ -21,11 +21,16 @@ function current_user(): ?array {
 }
 
 /**
- * Ensures user is authenticated; redirects to admin login if not.
+ * Ensures user is authenticated; sends guests to the public login page.
  */
 function require_login(): void {
     if (!current_user()) {
-        header('Location: /admin/login.php');
+        $redirect = '/login.php';
+        $uri = $_SERVER['REQUEST_URI'] ?? '';
+        if ($uri !== '' && str_starts_with($uri, '/') && !str_starts_with($uri, '//')) {
+            $redirect .= '?redirect=' . urlencode($uri);
+        }
+        header('Location: ' . $redirect);
         exit;
     }
 }
@@ -34,9 +39,12 @@ function require_login(): void {
  * Enforces role authorization (e.g. 'admin').
  */
 function require_role(string $role): void {
-    require_login();
     $user = current_user();
-    if (!$user || $user['role'] !== $role) {
+    if (!$user) {
+        header('Location: ' . ($role === 'admin' ? '/adminlogin.php' : '/login.php'));
+        exit;
+    }
+    if ($user['role'] !== $role) {
         http_response_code(403);
         echo 'Access denied: insufficient permissions.';
         exit;
@@ -63,23 +71,32 @@ function csrf_verify(?string $token): bool {
     return hash_equals($_SESSION['csrf_token'], $token);
 }
 
-/** Short admin username stored as this email in the users table. */
+/** Short usernames stored as emails in the users table. */
 const ADMIN_USERNAME = 'admin';
 const ADMIN_USERNAME_EMAIL = 'admin@dorm.local';
+const TEST_USERNAME = 'test';
+const TEST_USER_EMAIL = 'test@dorm.local';
 
 /**
- * Accepts the short admin username or a normal email address.
+ * Accepts a short username ('admin' or 'test') or a normal email address.
  */
 function valid_login_identifier(string $identifier): bool {
     $identifier = strtolower(trim($identifier));
-    return $identifier === ADMIN_USERNAME || filter_var($identifier, FILTER_VALIDATE_EMAIL) !== false;
+    return $identifier === ADMIN_USERNAME || $identifier === TEST_USERNAME
+        || filter_var($identifier, FILTER_VALIDATE_EMAIL) !== false;
 }
 
 /**
- * Converts the short admin username to the email stored in the users table.
+ * Converts a short username to the email stored in the users table.
  */
 function normalize_login_identifier(string $identifier): string {
     $identifier = strtolower(trim($identifier));
-    return $identifier === ADMIN_USERNAME ? ADMIN_USERNAME_EMAIL : $identifier;
+    if ($identifier === ADMIN_USERNAME) {
+        return ADMIN_USERNAME_EMAIL;
+    }
+    if ($identifier === TEST_USERNAME) {
+        return TEST_USER_EMAIL;
+    }
+    return $identifier;
 }
 
