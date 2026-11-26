@@ -10,6 +10,7 @@ if (PHP_SAPI !== 'cli') {
     exit('This script can only be run from the terminal.');
 }
 
+require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../db.php';
 
 if (!isset($pdo) || !($pdo instanceof PDO)) {
@@ -23,33 +24,34 @@ function ask(string $prompt): string
     return $line === false ? '' : trim($line);
 }
 
-$email   = strtolower(ask('Admin email'));
-$password = ask('Password (at least 10 characters, visible while typing)');
+$login    = strtolower(ask('Admin username (admin) or email'));
+$password = ask('Password (at least 8 characters, visible while typing)');
 $confirm  = ask('Confirm password');
 
-if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-    exit("Please enter a valid email address.\n");
+if (!valid_login_identifier($login)) {
+    exit("Please enter 'admin' or a valid email address.\n");
 }
-if (strlen($password) < 10) {
-    exit("Password must be at least 10 characters.\n");
+if (strlen($password) < 8) {
+    exit("Password must be at least 8 characters.\n");
 }
 if ($password !== $confirm) {
     exit("Passwords do not match.\n");
 }
 
 $hash = password_hash($password, PASSWORD_DEFAULT);
+$storedEmail = normalize_login_identifier($login);
 
 try {
     $check = $pdo->prepare('SELECT id FROM users WHERE email = ?');
-    $check->execute([$email]);
+    $check->execute([$storedEmail]);
     if ($check->fetch()) {
-        exit("An account with that email already exists.\n");
+        exit("An account for $login already exists.\n");
     }
 
     $insert = $pdo->prepare("INSERT INTO users (email, password_hash, role) VALUES (?, ?, 'admin')");
-    $insert->execute([$email, $hash]);
+    $insert->execute([$storedEmail, $hash]);
 
-    echo "Admin account created for $email. Delete scripts/create-admin.php now.\n";
+    echo "Admin account created for $login. Delete scripts/create-admin.php now.\n";
 } catch (PDOException $e) {
     error_log('create-admin failed: ' . $e->getMessage());
     exit("Could not create the admin account. Check the server log.\n");

@@ -8,7 +8,7 @@ $pdo = null;
 $dbError = null;
 try {
     if (is_file(__DIR__ . '/../db.php')) {
-        require __DIR__ . '/../db.php';
+        require_once __DIR__ . '/../db.php';
     }
 } catch (Throwable $e) {
     $dbError = 'Database server is unreachable. Ensure the MariaDB VM is running.';

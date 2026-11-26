@@ -6,7 +6,7 @@ require_once __DIR__ . '/../includes/admin_header.php';
 $pdo = null;
 $dbError = null;
 try {
-    require __DIR__ . '/../db.php';
+    require_once __DIR__ . '/../db.php';
 } catch (Throwable $e) {
     error_log('Admin overview database error: ' . $e->getMessage());
     $dbError = 'Database is unavailable. Make sure the MariaDB VM is running.';

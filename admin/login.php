@@ -12,26 +12,26 @@ $pdo = null;
 try {
     require __DIR__ . '/../db.php';
 } catch (Throwable $e) {
-    error_log('Admin login database error: ' . $e->getMessage());
+    error_log('Admin login database error: ' . get_class($e) . ': ' . $e->getMessage());
 }
 
 $error = '';
-$email = '';
+$login = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $email = trim($_POST['email'] ?? '');
+    $login = trim($_POST['login'] ?? '');
     $password = $_POST['password'] ?? '';
 
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $error = 'Invalid request security token. Please try again.';
-    } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL) || $password === '') {
+    } elseif (!valid_login_identifier($login) || $password === '') {
         $error = 'Invalid email or password.';
     } elseif (!$pdo) {
         $error = 'Sign-in is temporarily unavailable. Please try again later.';
     } else {
         try {
             $stmt = $pdo->prepare('SELECT id, password_hash, role FROM users WHERE email = ?');
-            $stmt->execute([$email]);
+            $stmt->execute([normalize_login_identifier($login)]);
             $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
             // Same message for a bad email, bad password or a non-admin account.
@@ -263,9 +263,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <form method="POST" action="">
                 <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
                 <div class="form-group">
-                    <label for="email">Email</label>
-                    <input type="email" id="email" name="email" placeholder="Enter your email"
-                           value="<?= htmlspecialchars($email, ENT_QUOTES, 'UTF-8') ?>" required autofocus>
+                    <label for="login">Email or username</label>
+                    <input type="text" id="login" name="login" placeholder="Email or admin"
+                           value="<?= htmlspecialchars($login, ENT_QUOTES, 'UTF-8') ?>" required autofocus>
                 </div>
                 <div class="form-group">
                     <label for="password">Password</label>

@@ -1451,3 +1451,154 @@ img { max-width: 100%; height: auto; }
         animation-iteration-count: 1 !important;
     }
 }
+
+/* =============================================
+   PUBLIC PAGES — SHARED LAYOUT & PAGE TITLE
+   ============================================= */
+body[data-page] { display: flex; flex-direction: column; min-height: 100vh; }
+body[data-page] .page-main { flex: 1; width: 100%; }
+body[data-page] .card + .card { margin-top: 1rem; }
+
+.page-title-band {
+    background: linear-gradient(180deg, rgba(255, 209, 220, .95) 0%, rgba(255, 209, 220, .7) 100%);
+    padding: 2.25rem 0;
+}
+.page-title-band h1 { font-size: clamp(1.5rem, 3vw, 2rem); color: var(--primary); }
+.page-title-band p  { color: var(--text-muted); margin-top: .35rem; }
+
+/* =============================================
+   PUBLIC PAGES — ACCOUNT MENU
+   ============================================= */
+.nav-account { position: relative; }
+.nav-account summary {
+    cursor: pointer;
+    list-style: none;
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+}
+.nav-account summary::-webkit-details-marker { display: none; }
+.nav-account .ic { width: 18px; height: 18px; }
+.account-dropdown {
+    display: none;
+    position: absolute;
+    right: 0;
+    top: 100%;
+    min-width: 210px;
+    padding: .5rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    z-index: 110;
+}
+.nav-account[open] .account-dropdown { display: block; }
+.account-dropdown a,
+.account-dropdown button {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    width: 100%;
+    padding: .55rem .7rem;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: .9rem;
+    text-align: left;
+    cursor: pointer;
+}
+.account-dropdown a:hover,
+.account-dropdown button:hover { background: rgba(255, 209, 220, .45); }
+.account-dropdown form { margin: 0; }
+
+/* =============================================
+   PUBLIC PAGES — CARDS, ICONS & BUTTONS
+   ============================================= */
+.card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1.25rem 1.5rem;
+}
+.btn-soft { background: var(--bg); color: var(--primary); border-color: var(--bg); }
+.btn-soft:hover { background: #ffc0d0; }
+.ic {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex: none;
+    vertical-align: -4px;
+}
+
+/* =============================================
+   PUBLIC PAGES — FORMS
+   ============================================= */
+.field { display: block; margin-bottom: 1rem; }
+.field input,
+.field textarea,
+.field select {
+    display: block;
+    width: 100%;
+    margin-top: .5rem;
+    padding: .65rem .8rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #fff;
+    color: var(--text);
+    font: inherit;
+}
+.field input:focus,
+.field textarea:focus,
+.field select:focus { outline: 2px solid var(--bg); border-color: var(--primary-dark); }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.actions form { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin: 0; }
+.user-page { max-width: 760px; }
+
+/* =============================================
+   PUBLIC PAGES — ROOMS GRID
+   ============================================= */
+.room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem; }
+.room-card h2 { font-size: 1.1rem; margin: .5rem 0; }
+.room-card img { width: 100%; height: 150px; object-fit: cover; border-radius: var(--radius) var(--radius) 0 0; }
+.photo-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: .75rem; }
+.pager { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.5rem; }
+.listing + .listing { margin-top: 1rem; }
+
+/* =============================================
+   PUBLIC PAGES — STATUS BADGES
+   ============================================= */
+.b-pending { background: #fff1b8; color: #7a5b00; }
+.b-approved, .b-available { background: #d9f1e6; color: #1e6b4a; }
+.b-declined, .b-cancelled, .b-full { background: #ffd9d6; color: #9b2c2c; }
+.b-checked_in { background: #e3ecfa; color: #2f4c8a; }
+.b-completed { background: #ece6f5; color: #5b4a8a; }
+.b-maintenance { background: #efe8eb; color: var(--text-muted); }
+
+/* =============================================
+   PUBLIC PAGES — TABLES
+   ============================================= */
+.table-wrap { width: 100%; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); }
+th, td { padding: .75rem; border-bottom: 1px solid var(--border); }
+
+/* =============================================
+   PUBLIC PAGES — SMALL SCREENS
+   ============================================= */
+@media (max-width: 768px) {
+    .account-dropdown {
+        position: static;
+        min-width: 0;
+        padding: .25rem 0 .5rem 1rem;
+        border: 0;
+        box-shadow: none;
+    }
+    .page-title-band { padding: 1.5rem 0; }
+    .card { padding: 1rem; }
+}

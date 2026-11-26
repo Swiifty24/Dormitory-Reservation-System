@@ -63,3 +63,23 @@ function csrf_verify(?string $token): bool {
     return hash_equals($_SESSION['csrf_token'], $token);
 }
 
+/** Short admin username stored as this email in the users table. */
+const ADMIN_USERNAME = 'admin';
+const ADMIN_USERNAME_EMAIL = 'admin@dorm.local';
+
+/**
+ * Accepts the short admin username or a normal email address.
+ */
+function valid_login_identifier(string $identifier): bool {
+    $identifier = strtolower(trim($identifier));
+    return $identifier === ADMIN_USERNAME || filter_var($identifier, FILTER_VALIDATE_EMAIL) !== false;
+}
+
+/**
+ * Converts the short admin username to the email stored in the users table.
+ */
+function normalize_login_identifier(string $identifier): string {
+    $identifier = strtolower(trim($identifier));
+    return $identifier === ADMIN_USERNAME ? ADMIN_USERNAME_EMAIL : $identifier;
+}
+

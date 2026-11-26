@@ -4,13 +4,18 @@
 -- ── users ──
 CREATE TABLE IF NOT EXISTS users (
   id         INT AUTO_INCREMENT PRIMARY KEY,
-  student_id INT          NULL,
-  email      VARCHAR(100) NOT NULL UNIQUE,
+  full_name  VARCHAR(100) NOT NULL DEFAULT '',
+  email      VARCHAR(100) NOT NULL,
+  phone      VARCHAR(20)  NULL,
   password_hash VARCHAR(255) NOT NULL,
-  role       ENUM('student','admin') NOT NULL DEFAULT 'student',
+  role       ENUM('user','admin') NOT NULL DEFAULT 'user',
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE SET NULL
+  CONSTRAINT users_email_unique UNIQUE (email)
 );
+
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS full_name VARCHAR(100) NOT NULL DEFAULT '' AFTER id,
+  ADD COLUMN IF NOT EXISTS phone     VARCHAR(20)  NULL AFTER email;
 
 -- ── reservations: expand statuses + decision columns ──
 ALTER TABLE reservations
@@ -18,14 +23,42 @@ ALTER TABLE reservations
     NOT NULL DEFAULT 'pending';
 
 ALTER TABLE reservations
+  MODIFY COLUMN student_id INT NULL,
+  ADD COLUMN IF NOT EXISTS user_id INT NULL AFTER student_id,
+  ADD COLUMN IF NOT EXISTS beds INT NOT NULL DEFAULT 1 AFTER check_out,
   ADD COLUMN IF NOT EXISTS decline_reason VARCHAR(255) NULL AFTER status,
   ADD COLUMN IF NOT EXISTS decided_by    INT          NULL AFTER decline_reason,
   ADD COLUMN IF NOT EXISTS decided_at    DATETIME     NULL AFTER decided_by;
 
--- ── rooms: nullable coordinates for the map ──
+ALTER TABLE reservations
+  MODIFY COLUMN decline_reason TEXT NULL AFTER status;
+
+-- ── rooms: nullable coordinates + owner-posted listings ──
 ALTER TABLE rooms
   ADD COLUMN IF NOT EXISTS latitude  DECIMAL(9,6) NULL AFTER status,
-  ADD COLUMN IF NOT EXISTS longitude DECIMAL(9,6) NULL AFTER latitude;
+  ADD COLUMN IF NOT EXISTS longitude DECIMAL(9,6) NULL AFTER latitude,
+  ADD COLUMN IF NOT EXISTS owner_id INT NULL AFTER id,
+  ADD COLUMN IF NOT EXISTS capacity INT NOT NULL DEFAULT 2 AFTER room_no,
+  ADD COLUMN IF NOT EXISTS title VARCHAR(150) NOT NULL DEFAULT '' AFTER room_no,
+  ADD COLUMN IF NOT EXISTS description TEXT NULL AFTER title,
+  ADD COLUMN IF NOT EXISTS price_per_month DECIMAL(10,2) NOT NULL DEFAULT 0.00 AFTER capacity,
+  ADD COLUMN IF NOT EXISTS address VARCHAR(255) NOT NULL DEFAULT '' AFTER price_per_month,
+  ADD COLUMN IF NOT EXISTS listing_status ENUM('pending','approved','declined') NOT NULL DEFAULT 'pending' AFTER status,
+  ADD COLUMN IF NOT EXISTS decline_reason TEXT NULL AFTER listing_status,
+  ADD COLUMN IF NOT EXISTS reviewed_by INT NULL AFTER decline_reason,
+  ADD COLUMN IF NOT EXISTS reviewed_at DATETIME NULL AFTER reviewed_by,
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP AFTER reviewed_at;
+
+UPDATE rooms SET listing_status = 'approved'
+WHERE room_no IN ('101','102','201') AND listing_status <> 'approved';
+
+CREATE TABLE IF NOT EXISTS room_photos (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  room_id INT NOT NULL,
+  file_path VARCHAR(255) NOT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE
+);
 
 -- ── activity log ──
 CREATE TABLE IF NOT EXISTS activity_log (

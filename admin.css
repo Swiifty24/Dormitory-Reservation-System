@@ -33,6 +33,21 @@
 .btn-soft:hover { background: #F7B9CA; }
 .btn .ic { width: 18px; height: 18px; }
 
+.back-row { display: flex; justify-content: flex-end; margin-top: var(--s3); }
+.back-link { display: inline-flex; align-items: center; gap: var(--s1); color: var(--accent-ink); text-decoration: none; }
+.back-link:hover { text-decoration: underline; }
+.back-link .ic { width: 18px; height: 18px; }
+
+.user-page { max-width: 760px; }
+.user-page .card + .card { margin-top: var(--s2); }
+.field { display: block; margin-bottom: var(--s2); }
+.field input, .field textarea { display: block; width: 100%; margin-top: var(--s1); }
+.listing + .listing { margin-top: var(--s2); }
+.room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--s2); }
+.room-card img { width: 100%; height: 150px; object-fit: cover; border-radius: var(--r) var(--r) 0 0; }
+.photo-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--s1); }
+.pager { display: flex; gap: var(--s1); margin-top: var(--s2); }
+
 table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 th, td { padding: 12px; border-bottom: 1px solid var(--line); }

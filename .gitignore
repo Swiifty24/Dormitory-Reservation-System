@@ -1,4 +1,7 @@
 db.php
 backup-*.sql
+uploads/*
+!uploads/.htaccess
+!uploads/.gitkeep
 .DS_Store
 Thumbs.db

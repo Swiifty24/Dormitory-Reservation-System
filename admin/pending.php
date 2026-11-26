@@ -1,277 +1,305 @@
 <?php
-$title = 'Admin — Pending Reservations';
+$title = 'Admin — Pending Review';
 $active = 'pending';
-
 require_once __DIR__ . '/../includes/admin_header.php';
 
-$pdo = null;
-$dbError = null;
-try {
-    if (is_file(__DIR__ . '/../db.php')) {
-        require __DIR__ . '/../db.php';
-    }
-} catch (Throwable $e) {
-    $dbError = 'Database server is unreachable. Ensure the MariaDB VM is running.';
+function h($value): string
+{
+    return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
 }
 
+function back_to(string $tab): void
+{
+    header('Location: /admin/pending.php?tab=' . ($tab === 'reservations' ? 'reservations' : 'listings'));
+    exit;
+}
+
+$adminId = (int)current_user()['id'];
+$hasDb = isset($pdo) && $pdo instanceof PDO;
+$tab = ($_GET['tab'] ?? 'listings') === 'reservations' ? 'reservations' : 'listings';
 $flashMessage = $_SESSION['flash_msg'] ?? null;
-$flashError   = $_SESSION['flash_err'] ?? null;
+$flashError = $_SESSION['flash_err'] ?? null;
 unset($_SESSION['flash_msg'], $_SESSION['flash_err']);
 
-// Handle Decisions
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $back = ($_POST['tab'] ?? 'listings') === 'reservations' ? 'reservations' : 'listings';
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['flash_err'] = 'Invalid request security token.';
-        header('Location: /admin/pending.php');
-        exit;
+        back_to($back);
+    }
+    if (!$hasDb) {
+        $_SESSION['flash_err'] = 'The database is unavailable.';
+        back_to($back);
     }
 
-    $action  = $_POST['action'] ?? '';
-    $resId   = (int)($_POST['reservation_id'] ?? 0);
-    $user    = current_user();
-    $adminId = $user ? (int)$user['id'] : 1;
-
-    // ── Approve ──
-    if ($action === 'approve' && $resId > 0) {
-        try {
+    $action = (string)($_POST['action'] ?? '');
+    $reason = trim((string)($_POST['decline_reason'] ?? ''));
+    try {
+        if ($action === 'listing_approve' || $action === 'listing_decline') {
+            $id = filter_var($_POST['listing_id'] ?? 0, FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]);
+            if (!$id) {
+                throw new RuntimeException('Invalid listing.');
+            }
+            if ($action === 'listing_decline' && (strlen($reason) < 10 || strlen($reason) > 500)) {
+                throw new RuntimeException('Reason must be 10 to 500 characters.');
+            }
             $pdo->beginTransaction();
-
-            // Lock reservation row
-            $stmt = $pdo->prepare("SELECT * FROM reservations WHERE id = ? FOR UPDATE");
-            $stmt->execute([$resId]);
-            $res = $stmt->fetch(PDO::FETCH_ASSOC);
-
-            if (!$res || $res['status'] !== 'pending') {
-                throw new RuntimeException("Reservation #{$resId} is no longer pending.");
+            $rowStmt = $pdo->prepare('SELECT title FROM rooms WHERE id = ? AND listing_status = ? FOR UPDATE');
+            $rowStmt->execute([$id, 'pending']);
+            $row = $rowStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$row) {
+                throw new RuntimeException('That listing is no longer pending.');
             }
-
-            // Lock room row
-            $roomStmt = $pdo->prepare("SELECT id, room_no, capacity, status FROM rooms WHERE id = ? FOR UPDATE");
-            $roomStmt->execute([$res['room_id']]);
-            $room = $roomStmt->fetch(PDO::FETCH_ASSOC);
-
-            if (!$room) {
-                throw new RuntimeException('Room was not found.');
+            if ($action === 'listing_approve') {
+                $upd = $pdo->prepare(
+                    "UPDATE rooms SET listing_status = 'approved', reviewed_by = ?, reviewed_at = NOW()
+                     WHERE id = ? AND listing_status = 'pending'"
+                );
+                $upd->execute([$adminId, $id]);
+                $logAction = 'listing_approved';
+                $_SESSION['flash_msg'] = 'Listing approved.';
+            } else {
+                $upd = $pdo->prepare(
+                    "UPDATE rooms SET listing_status = 'declined', decline_reason = ?,
+                            reviewed_by = ?, reviewed_at = NOW()
+                     WHERE id = ? AND listing_status = 'pending'"
+                );
+                $upd->execute([$reason, $adminId, $id]);
+                $logAction = 'listing_declined';
+                $_SESSION['flash_msg'] = 'Listing declined: ' . $reason;
             }
-
-            if ($room['status'] === 'maintenance') {
-                throw new RuntimeException("Cannot approve: Room {$room['room_no']} is under maintenance.");
-            }
-
-            // Re-check overlap against approved reservations
-            $chkStmt = $pdo->prepare(
-                "SELECT COUNT(*) FROM reservations
-                 WHERE room_id = ?
-                   AND id != ?
-                   AND status IN ('approved', 'checked_in')
-                   AND check_in < ? AND check_out > ?"
-            );
-            $chkStmt->execute([$room['id'], $resId, $res['check_out'], $res['check_in']]);
-            $overlapCount = (int)$chkStmt->fetchColumn();
-
-            if ($overlapCount >= (int)$room['capacity']) {
-                throw new RuntimeException("Cannot approve: Room {$room['room_no']} is full for those dates ({$overlapCount}/{$room['capacity']} beds booked).");
-            }
-
-            // Update reservation status and decision metadata
-            $upd = $pdo->prepare(
-                "UPDATE reservations
-                 SET status = 'approved', decided_by = ?, decided_at = NOW()
-                 WHERE id = ?"
-            );
-            $upd->execute([$adminId, $resId]);
-
-            // Audit log
-            $log = $pdo->prepare("INSERT INTO activity_log (admin_id, action, target) VALUES (?, 'approved', ?)");
-            $log->execute([$adminId, "Reservation #{$resId} (Room {$room['room_no']})"]);
-
+            $log = $pdo->prepare('INSERT INTO activity_log (admin_id, action, target) VALUES (?, ?, ?)');
+            $log->execute([$adminId, $logAction, 'Listing #' . $id . ' (' . $row['title'] . ')']);
             $pdo->commit();
-            $_SESSION['flash_msg'] = "Reservation #{$resId} approved.";
-        } catch (RuntimeException $e) {
-            // Our own validation messages are safe to show.
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
+        } elseif ($action === 'reservation_approve' || $action === 'reservation_decline') {
+            $id = filter_var($_POST['reservation_id'] ?? 0, FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]);
+            if (!$id) {
+                throw new RuntimeException('Invalid reservation.');
             }
-            $_SESSION['flash_err'] = $e->getMessage();
-        } catch (Throwable $e) {
-            // Database or coding errors stay in the log, not on the page.
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
+            if ($action === 'reservation_decline' && (strlen($reason) < 10 || strlen($reason) > 500)) {
+                throw new RuntimeException('Reason must be 10 to 500 characters.');
             }
-            error_log('Reservation approval failed: ' . $e->getMessage());
-            $_SESSION['flash_err'] = 'Could not update the reservation. Please try again.';
-        }
-        header('Location: /admin/pending.php');
-        exit;
-    }
-
-    // ── Decline ──
-    if ($action === 'decline' && $resId > 0) {
-        $reason = trim($_POST['decline_reason'] ?? '');
-        if ($reason === '') {
-            $reason = 'No reason provided';
-        }
-
-        try {
             $pdo->beginTransaction();
-
-            $stmt = $pdo->prepare("SELECT id, room_id FROM reservations WHERE id = ? FOR UPDATE");
-            $stmt->execute([$resId]);
-            $res = $stmt->fetch(PDO::FETCH_ASSOC);
-
-            if (!$res || $res['status'] !== 'pending') {
-                throw new RuntimeException("Reservation #{$resId} is no longer pending.");
-            }
-
-            $upd = $pdo->prepare(
-                "UPDATE reservations
-                 SET status = 'declined', decline_reason = ?, decided_by = ?, decided_at = NOW()
-                 WHERE id = ?"
+            $rowStmt = $pdo->prepare(
+                'SELECT room_id, beds, check_in, check_out FROM reservations WHERE id = ? AND status = ? FOR UPDATE'
             );
-            $upd->execute([$reason, $adminId, $resId]);
-
-            $log = $pdo->prepare("INSERT INTO activity_log (admin_id, action, target) VALUES (?, 'declined', ?)");
-            $log->execute([$adminId, "Reservation #{$resId} (Reason: {$reason})"]);
-
+            $rowStmt->execute([$id, 'pending']);
+            $row = $rowStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$row) {
+                throw new RuntimeException('That reservation is no longer pending.');
+            }
+            if ($action === 'reservation_decline') {
+                $upd = $pdo->prepare(
+                    "UPDATE reservations SET status = 'declined', decline_reason = ?,
+                            decided_by = ?, decided_at = NOW()
+                     WHERE id = ? AND status = 'pending'"
+                );
+                $upd->execute([$reason, $adminId, $id]);
+                $logAction = 'reservation_declined';
+                $_SESSION['flash_msg'] = 'Reservation declined: ' . $reason;
+            } else {
+                $roomStmt = $pdo->prepare(
+                    "SELECT room_no, capacity, status, listing_status FROM rooms WHERE id = ? FOR UPDATE"
+                );
+                $roomStmt->execute([(int)$row['room_id']]);
+                $room = $roomStmt->fetch(PDO::FETCH_ASSOC);
+                if (!$room || $room['listing_status'] !== 'approved') {
+                    throw new RuntimeException('That room is not approved for reservations.');
+                }
+                if ($room['status'] === 'maintenance') {
+                    throw new RuntimeException('That room is under maintenance.');
+                }
+                $busy = $pdo->prepare(
+                    "SELECT COALESCE(SUM(beds), 0) FROM reservations
+                     WHERE room_id = ? AND id <> ? AND status IN ('approved', 'pending')
+                       AND check_in < ? AND check_out > ?"
+                );
+                $busy->execute([
+                    (int)$row['room_id'], $id, $row['check_out'], $row['check_in'],
+                ]);
+                $taken = (int)$busy->fetchColumn();
+                if ($taken + (int)$row['beds'] > (int)$room['capacity']) {
+                    throw new RuntimeException('Not enough beds are free for those dates.');
+                }
+                $upd = $pdo->prepare(
+                    "UPDATE reservations SET status = 'approved', decided_by = ?, decided_at = NOW()
+                     WHERE id = ? AND status = 'pending'"
+                );
+                $upd->execute([$adminId, $id]);
+                $logAction = 'reservation_approved';
+                $_SESSION['flash_msg'] = 'Reservation approved.';
+            }
+            $log = $pdo->prepare('INSERT INTO activity_log (admin_id, action, target) VALUES (?, ?, ?)');
+            $log->execute([$adminId, $logAction, 'Reservation #' . $id]);
             $pdo->commit();
-            $_SESSION['flash_msg'] = "Reservation #{$resId} declined.";
-        } catch (RuntimeException $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            $_SESSION['flash_err'] = $e->getMessage();
-        } catch (Throwable $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            error_log('Reservation decline failed: ' . $e->getMessage());
-            $_SESSION['flash_err'] = 'Could not update the reservation. Please try again.';
+        } else {
+            throw new RuntimeException('Unknown action.');
         }
-        header('Location: /admin/pending.php');
-        exit;
+    } catch (RuntimeException $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        $_SESSION['flash_err'] = $e->getMessage();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('pending decision failed: ' . $e->getMessage());
+        $_SESSION['flash_err'] = 'Could not save the decision. Please try again.';
     }
+    back_to($back);
 }
 
-// Fetch pending reservations
-$pendingList = [];
-if ($pdo) {
+$listings = [];
+$reservations = [];
+if ($hasDb) {
     try {
-        $query = "SELECT r.id, r.check_in, r.check_out, r.status, r.created_at,
-                         s.student_no, s.full_name, s.email,
-                         rm.room_no, rm.capacity,
-                         (
-                           SELECT COUNT(*) FROM reservations occ
-                           WHERE occ.room_id = rm.id
-                             AND occ.status IN ('approved', 'checked_in')
-                             AND CURDATE() >= occ.check_in
-                             AND CURDATE() < occ.check_out
-                         ) AS occupancy_now
-                  FROM reservations r
-                  JOIN students s ON r.student_id = s.id
-                  JOIN rooms rm ON r.room_id = rm.id
-                  WHERE r.status = 'pending'
-                  ORDER BY r.created_at ASC";
-        $pendingList = $pdo->query($query)->fetchAll(PDO::FETCH_ASSOC);
+        if ($tab === 'listings') {
+            $stmt = $pdo->prepare(
+                "SELECT r.id, r.title, r.price_per_month, r.capacity, r.address, r.created_at,
+                        COALESCE(NULLIF(u.full_name, ''), u.email, 'Unknown') AS owner_name,
+                        (SELECT rp.file_path FROM room_photos rp WHERE rp.room_id = r.id
+                         ORDER BY rp.sort_order, rp.id LIMIT 1) AS cover
+                 FROM rooms r LEFT JOIN users u ON u.id = r.owner_id
+                 WHERE r.listing_status = 'pending'
+                 ORDER BY r.created_at, r.id"
+            );
+            $stmt->execute();
+            $listings = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        } else {
+            $stmt = $pdo->prepare(
+                "SELECT rv.id, rv.check_in, rv.check_out, rv.beds, rv.created_at,
+                        COALESCE(NULLIF(u.full_name, ''), u.email, 'Unknown') AS user_name,
+                        r.title, r.room_no, r.capacity
+                 FROM reservations rv
+                 LEFT JOIN users u ON u.id = rv.user_id
+                 LEFT JOIN rooms r ON r.id = rv.room_id
+                 WHERE rv.status = 'pending'
+                 ORDER BY rv.created_at, rv.id"
+            );
+            $stmt->execute();
+            $reservations = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        }
     } catch (Throwable $e) {
-        $pendingList = [];
+        error_log('pending list query failed: ' . $e->getMessage());
+        $_SESSION['flash_err'] = 'Could not load pending items.';
     }
 }
 ?>
-
-<h1><?= icon('pending', 'ic-lg') ?> <span>Pending Reservations</span></h1>
+<h1><?= icon('pending', 'ic-lg') ?> Pending review</h1>
 
 <?php if ($flashMessage): ?>
-  <div class="card">
-    <p><span class="badge b-approved">Success</span> <?= htmlspecialchars($flashMessage, ENT_QUOTES, 'UTF-8') ?></p>
-  </div>
+  <div class="card"><span class="badge b-approved">Success</span> <?= h($flashMessage) ?></div>
 <?php endif; ?>
-
 <?php if ($flashError): ?>
-  <div class="card">
-    <p><span class="badge b-declined">Notice</span> <?= htmlspecialchars($flashError, ENT_QUOTES, 'UTF-8') ?></p>
-  </div>
+  <div class="card"><span class="badge b-declined">Notice</span> <?= h($flashError) ?></div>
 <?php endif; ?>
 
-<?php if ($dbError): ?>
-  <div class="card">
-    <p><?= htmlspecialchars($dbError, ENT_QUOTES, 'UTF-8') ?></p>
-  </div>
-<?php elseif (empty($pendingList)): ?>
-  <div class="card">
-    <p>No pending reservations to review.</p>
-  </div>
-<?php else: ?>
-  <div class="card">
-   <div class="table-wrap">
-    <table>
-      <thead>
-        <tr>
-          <th>User</th>
-          <th>Room</th>
-          <th>Dates</th>
-          <th>Nights</th>
-          <th>Room Occupancy Now</th>
-          <th>Status</th>
-          <th>Actions</th>
-        </tr>
-      </thead>
-      <tbody>
-        <?php foreach ($pendingList as $row): ?>
-          <?php
-            $inDate  = new DateTime($row['check_in']);
-            $outDate = new DateTime($row['check_out']);
-            $nights  = (int)$inDate->diff($outDate)->format('%a');
-          ?>
-          <tr>
-            <td>
-              <strong><?= htmlspecialchars($row['full_name'], ENT_QUOTES, 'UTF-8') ?></strong><br>
-              <small><?= htmlspecialchars($row['student_no'], ENT_QUOTES, 'UTF-8') ?></small>
-            </td>
-            <td>
-              Room <?= htmlspecialchars($row['room_no'], ENT_QUOTES, 'UTF-8') ?>
-            </td>
-            <td>
-              <?= htmlspecialchars($row['check_in'], ENT_QUOTES, 'UTF-8') ?> &rarr; <?= htmlspecialchars($row['check_out'], ENT_QUOTES, 'UTF-8') ?>
-            </td>
-            <td>
-              <?= $nights ?> <?= $nights === 1 ? 'night' : 'nights' ?>
-            </td>
-            <td>
-              <?= (int)$row['occupancy_now'] ?> / <?= (int)$row['capacity'] ?>
-            </td>
-            <td>
-              <span class="badge b-pending">pending</span>
-            </td>
-            <td>
-              <div class="actions">
-                <form method="POST" action="/admin/pending.php">
-                  <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-                  <input type="hidden" name="action" value="approve">
-                  <input type="hidden" name="reservation_id" value="<?= (int)$row['id'] ?>">
-                  <button type="submit" class="btn">
-                    <?= icon('approve') ?>
-                    <span>Approve</span>
-                  </button>
-                </form>
+<nav class="actions">
+  <a class="btn <?= $tab === 'listings' ? '' : 'btn-soft' ?>" href="/admin/pending.php?tab=listings">
+    <?= icon('rooms') ?> Listings <span class="badge b-pending"><?= h($pendingListings) ?></span>
+  </a>
+  <a class="btn <?= $tab === 'reservations' ? '' : 'btn-soft' ?>" href="/admin/pending.php?tab=reservations">
+    <?= icon('reservations') ?> Reservations <span class="badge b-pending"><?= h($pendingReservations) ?></span>
+  </a>
+</nav>
 
-                <form method="POST" action="/admin/pending.php">
-                  <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-                  <input type="hidden" name="action" value="decline">
-                  <input type="hidden" name="reservation_id" value="<?= (int)$row['id'] ?>">
-                  <input type="text" name="decline_reason" placeholder="Reason (optional)" aria-label="Decline reason">
-                  <button type="submit" class="btn btn-soft">
-                    <?= icon('decline') ?>
-                    <span>Decline</span>
-                  </button>
-                </form>
-              </div>
-            </td>
-          </tr>
-        <?php endforeach; ?>
-      </tbody>
-    </table>
-   </div>
-  </div>
+<?php if ($tab === 'listings'): ?>
+  <?php if (!$listings): ?>
+    <div class="card">No pending listings to review.</div>
+  <?php else: ?>
+    <div class="card table-wrap">
+      <table>
+        <thead><tr><th>Photo</th><th>Title</th><th>Owner</th><th>Price</th><th>Capacity</th><th>Address</th><th>Submitted</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>
+          <?php foreach ($listings as $row): ?>
+            <tr>
+              <td><?php if (!empty($row['cover'])): ?><img src="<?= h($row['cover']) ?>" alt="" width="80" loading="lazy"><?php endif; ?></td>
+              <td><?= h($row['title']) ?></td>
+              <td><?= h($row['owner_name']) ?></td>
+              <td>PHP <?= h(number_format((float)$row['price_per_month'], 2)) ?></td>
+              <td><?= (int)$row['capacity'] ?></td>
+              <td><?= h($row['address']) ?></td>
+              <td><?= h($row['created_at']) ?></td>
+              <td><span class="badge b-pending">pending</span></td>
+              <td>
+                <div class="actions">
+                  <form method="post" action="/admin/pending.php">
+                    <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+                    <input type="hidden" name="tab" value="listings">
+                    <input type="hidden" name="action" value="listing_approve">
+                    <input type="hidden" name="listing_id" value="<?= (int)$row['id'] ?>">
+                    <button type="submit" class="btn"><?= icon('approve') ?>Approve</button>
+                  </form>
+                  <details>
+                    <summary><?= icon('decline') ?>Decline</summary>
+                    <form method="post" action="/admin/pending.php">
+                      <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+                      <input type="hidden" name="tab" value="listings">
+                      <input type="hidden" name="action" value="listing_decline">
+                      <input type="hidden" name="listing_id" value="<?= (int)$row['id'] ?>">
+                      <label>Reason (10–500 characters)
+                        <textarea name="decline_reason" minlength="10" maxlength="500" required></textarea>
+                      </label>
+                      <button type="submit" class="btn btn-soft">Save decline</button>
+                    </form>
+                  </details>
+                </div>
+              </td>
+            </tr>
+          <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
+  <?php endif; ?>
+<?php else: ?>
+  <?php if (!$reservations): ?>
+    <div class="card">No pending reservations to review.</div>
+  <?php else: ?>
+    <div class="card table-wrap">
+      <table>
+        <thead><tr><th>User</th><th>Room</th><th>Dates</th><th>Beds</th><th>Submitted</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>
+          <?php foreach ($reservations as $row): ?>
+            <tr>
+              <td><?= h($row['user_name']) ?></td>
+              <td><?= h($row['title'] !== '' ? $row['title'] : 'Room ' . $row['room_no']) ?></td>
+              <td><?= h($row['check_in']) ?> → <?= h($row['check_out']) ?></td>
+              <td><?= (int)$row['beds'] ?> / <?= (int)$row['capacity'] ?></td>
+              <td><?= h($row['created_at']) ?></td>
+              <td><span class="badge b-pending">pending</span></td>
+              <td>
+                <div class="actions">
+                  <form method="post" action="/admin/pending.php">
+                    <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+                    <input type="hidden" name="tab" value="reservations">
+                    <input type="hidden" name="action" value="reservation_approve">
+                    <input type="hidden" name="reservation_id" value="<?= (int)$row['id'] ?>">
+                    <button type="submit" class="btn"><?= icon('approve') ?>Approve</button>
+                  </form>
+                  <details>
+                    <summary><?= icon('decline') ?>Decline</summary>
+                    <form method="post" action="/admin/pending.php">
+                      <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+                      <input type="hidden" name="tab" value="reservations">
+                      <input type="hidden" name="action" value="reservation_decline">
+                      <input type="hidden" name="reservation_id" value="<?= (int)$row['id'] ?>">
+                      <label>Reason (10–500 characters)
+                        <textarea name="decline_reason" minlength="10" maxlength="500" required></textarea>
+                      </label>
+                      <button type="submit" class="btn btn-soft">Save decline</button>
+                    </form>
+                  </details>
+                </div>
+              </td>
+            </tr>
+          <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
+  <?php endif; ?>
 <?php endif; ?>
 
 <?php

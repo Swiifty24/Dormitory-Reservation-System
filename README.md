@@ -34,7 +34,7 @@ Room details such as prices, amenities and house rules are still marked `[TODO]`
    ```bash
    php scripts/create-admin.php
    ```
-   Enter an email and a password of at least 10 characters. There is no default admin login. Delete the script after use.
+   Enter `admin` (or a valid email) and a password of at least 8 characters. There is no default admin login. Delete the script after use.
 6. Start PHP: `php -S localhost:8000`
 7. Open `http://localhost:8000/index.php`. Admin login is at `/admin/login.php`.
 
@@ -68,5 +68,5 @@ mysql -h <vm-ip> -u dorm -p dorm_db < backup-FILE.sql
 - `students` — student number, name and email
 - `rooms` — room number, capacity, status and optional map coordinates
 - `reservations` — student, room, dates, status, decision metadata
-- `users` — login email, password hash and role (`student` or `admin`)
+- `users` — login email (the username `admin` maps to `admin@dorm.local`), password hash and role (`student` or `admin`)
 - `activity_log` — admin actions for the audit trail
