@@ -7,10 +7,10 @@ function h($value): string
 }
 
 $redirect = (string)($_POST['redirect'] ?? $_GET['redirect'] ?? '');
-// Only local public pages are allowed after sign-in, so this cannot redirect elsewhere.
+// Exact match only: parse_url() would still allow "//evil.com/reserve.php".
 $allowedRedirects = ['/reserve.php', '/my-reservations.php', '/my-listings.php',
                      '/post-room.php', '/rooms.php', '/room.php', '/contact.php'];
-if (!in_array(parse_url($redirect, PHP_URL_PATH), $allowedRedirects, true)) {
+if (!in_array($redirect, $allowedRedirects, true) || preg_match('/[\r\n]/', $redirect)) {
     $redirect = '/my-reservations.php';
 }
 

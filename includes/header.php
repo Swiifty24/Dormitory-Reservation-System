@@ -35,27 +35,7 @@ $user = current_user();
             <li><a href="/rooms.php"   class="nav-link <?= $activeNav === 'rooms' ? 'active' : '' ?>" data-i18n="nav.rooms">Rooms</a></li>
             <li><a href="/reserve.php" class="nav-link <?= $activeNav === 'reserve' ? 'active' : '' ?>" data-i18n="nav.reserve">Reserve</a></li>
             <li><a href="/contact.php" class="nav-link <?= $activeNav === 'contact' ? 'active' : '' ?>" data-i18n="nav.contact">Contact</a></li>
-            <?php if ($user): ?>
-              <li class="nav-account">
-                <details>
-                  <summary class="nav-link"><?= icon('users') ?><span>Account</span></summary>
-                  <ul class="account-dropdown">
-                    <li><a href="/my-reservations.php"><?= icon('reservations') ?>My Reservations</a></li>
-                    <li><a href="/my-listings.php"><?= icon('rooms') ?>My Listings</a></li>
-                    <li><a href="/post-room.php"><?= icon('approve') ?>Post a Room</a></li>
-                    <?php if ($user['role'] === 'admin'): ?>
-                      <li><a href="/admin/overview.php"><?= icon('overview') ?>Admin</a></li>
-                    <?php endif; ?>
-                    <li>
-                      <form method="post" action="/admin/logout.php">
-                        <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
-                        <button type="submit"><?= icon('back') ?>Logout</button>
-                      </form>
-                    </li>
-                  </ul>
-                </details>
-              </li>
-            <?php else: ?>
+            <?php if (!$user): ?>
               <li><a href="/login.php" class="nav-link">Login</a></li>
             <?php endif; ?>
         </ul>
@@ -79,7 +59,38 @@ $user = current_user();
             </ul>
         </div>
 
-        <a href="/reserve.php" class="btn btn-primary nav-cta" data-i18n="nav.bookNow">Book Now</a>
+        <?php if ($user): ?>
+          <!-- Signed-in users get the account control in the old Book Now slot. -->
+          <div class="nav-account nav-account-cta">
+            <a href="/profile.php" class="account-avatar" aria-label="My profile" title="My profile">
+              <?= icon('users') ?>
+            </a>
+            <details class="account-menu">
+              <summary class="account-menu-toggle" aria-label="Account menu" title="Account menu"></summary>
+              <ul class="account-dropdown">
+                <li class="account-book">
+                  <a href="/reserve.php" class="btn btn-primary" data-i18n="nav.bookNow">Book Now</a>
+                </li>
+                <li><a href="/profile.php"><?= icon('users') ?>My Profile</a></li>
+                <li><a href="/profile.php#settings"><?= icon('overview') ?>Settings</a></li>
+                <li><a href="/my-reservations.php"><?= icon('reservations') ?>My Reservations</a></li>
+                <li><a href="/my-listings.php"><?= icon('rooms') ?>My Listings</a></li>
+                <li><a href="/post-room.php"><?= icon('approve') ?>Post a Room</a></li>
+                <?php if ($user['role'] === 'admin'): ?>
+                  <li><a href="/admin/overview.php"><?= icon('overview') ?>Admin</a></li>
+                <?php endif; ?>
+                <li>
+                  <form method="post" action="/admin/logout.php">
+                    <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+                    <button type="submit"><?= icon('back') ?>Logout</button>
+                  </form>
+                </li>
+              </ul>
+            </details>
+          </div>
+        <?php else: ?>
+          <a href="/reserve.php" class="btn btn-primary nav-cta" data-i18n="nav.bookNow">Book Now</a>
+        <?php endif; ?>
         <button class="hamburger" id="hamburger" aria-label="Toggle menu" aria-expanded="false" aria-controls="navLinks">
             <span></span><span></span><span></span>
         </button>

@@ -16,9 +16,14 @@ $values = [
     'check_in'  => trim((string)($_POST['check_in'] ?? $_GET['check_in'] ?? '')),
     'check_out' => trim((string)($_POST['check_out'] ?? $_GET['check_out'] ?? '')),
     'beds'      => trim((string)($_POST['beds'] ?? $_GET['beds'] ?? '1')),
+    'phone'     => trim((string)($_POST['phone'] ?? '')),
 ];
 $error = '';
 $success = isset($_GET['ok']);
+// Session flash: the phone stays out of the URL, history, referrer headers and
+// server logs, and it is removed after one display. Nothing is stored in the DB.
+$smsSimulation = $_SESSION['sms_simulation'] ?? null;
+unset($_SESSION['sms_simulation']);
 
 $room = null;
 if ($pdo && $roomId) {
@@ -45,9 +50,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $checkIn = DateTime::createFromFormat('!Y-m-d', $values['check_in']);
         $checkOut = DateTime::createFromFormat('!Y-m-d', $values['check_out']);
-        $beds = filter_var($values['beds'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $beds = filter_var($values['beds'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 10]]);
+        $phoneDigits = preg_replace('/\D/', '', $values['phone']);
+        // The browser's `required` hint can be skipped with a direct POST,
+        // so the same rule is enforced here before the booking is inserted.
 
-        if (!$checkIn || $checkIn->format('Y-m-d') !== $values['check_in']) {
+        if ($values['phone'] === '' || strlen($values['phone']) > 20
+            || !preg_match('/^[0-9+() .-]+$/', $values['phone']) || strlen($phoneDigits) < 10) {
+            $error = 'Enter a valid phone number (at least 10 digits).';
+        } elseif (!$checkIn || $checkIn->format('Y-m-d') !== $values['check_in']) {
             $error = 'Please enter a valid check-in date.';
         } elseif (!$checkOut || $checkOut->format('Y-m-d') !== $values['check_out']) {
             $error = 'Please enter a valid check-out date.';
@@ -56,7 +67,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($checkOut <= $checkIn) {
             $error = 'Check-out must be after check-in.';
         } elseif (!$beds) {
-            $error = 'Beds must be a positive whole number.';
+            $error = 'Beds must be a whole number between 1 and 10.';
         } else {
             try {
                 $pdo->beginTransaction();
@@ -98,6 +109,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $insert->execute([$userId, $roomId, $values['check_in'], $values['check_out'], $beds]);
 
                 $pdo->commit();
+                $_SESSION['sms_simulation'] = [
+                    'phone'     => $values['phone'],
+                    'room'      => $room['title'] ?? ('Room #' . $roomId),
+                    'check_in'  => $values['check_in'],
+                    'check_out' => $values['check_out'],
+                ];
                 header('Location: reserve.php?room_id=' . $roomId . '&ok=1');
                 exit;
             } catch (RuntimeException $e) {
@@ -125,6 +142,17 @@ require_once __DIR__ . '/includes/header.php';
     <div class="card"><?= icon('pending') ?> Reservation submitted. An admin will review it shortly.</div>
   <?php endif; ?>
 
+  <?php if ($success && $smsSimulation): ?>
+    <div class="card sms-simulation">
+      <h2><?= icon('reservations') ?> Simulated SMS</h2>
+      <p><strong>To:</strong> <?= h($smsSimulation['phone']) ?></p>
+      <p><strong>Message:</strong> "Emvy Dorm: your request for <?= h($smsSimulation['room']) ?>
+        (<?= h($smsSimulation['check_in']) ?> to <?= h($smsSimulation['check_out']) ?>) is pending review.
+        We will contact you at this number once it is decided."</p>
+      <p class="sms-note">Simulation only — no real SMS was sent. This project is not connected to an SMS service.</p>
+    </div>
+  <?php endif; ?>
+
   <?php if ($error): ?><div class="card"><?= h($error) ?></div><?php endif; ?>
 
   <form class="card" method="post">
@@ -143,6 +171,10 @@ require_once __DIR__ . '/includes/header.php';
     </label>
     <label class="field">Beds
       <input type="number" name="beds" min="1" max="10" value="<?= h($values['beds']) ?>" required>
+    </label>
+    <label class="field">Phone number (for booking updates)
+      <input type="tel" name="phone" maxlength="20" autocomplete="tel"
+             placeholder="09XX XXX XXXX" value="<?= h($values['phone']) ?>" required>
     </label>
 
     <button type="submit" class="btn btn-soft">Submit reservation</button>

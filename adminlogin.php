@@ -19,8 +19,8 @@ $error = '';
 $login = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $login = trim($_POST['login'] ?? '');
-    $password = $_POST['password'] ?? '';
+    $login = trim((string)($_POST['login'] ?? ''));
+    $password = (string)($_POST['password'] ?? '');
 
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $error = 'Invalid request security token. Please try again.';

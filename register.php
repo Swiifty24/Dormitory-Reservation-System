@@ -56,35 +56,62 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!$pdo) {
             $errors[] = 'Registration is temporarily unavailable. Please try again later.';
         } else {
+            // Works with schema.sql (no full_name) and migrate-admin.sql (with it).
+            $columns = [];
+            $columnTypes = [];
             try {
-                // The role is fixed here; it never comes from the form.
-                $insert = $pdo->prepare(
-                    "INSERT INTO users (full_name, email, password_hash, role)
-                     VALUES (?, ?, ?, 'student')"
-                );
-                $insert->execute([
-                    $values['full_name'],
-                    $values['email'],
-                    password_hash($password, PASSWORD_DEFAULT),
-                ]);
+                foreach ($pdo->query('SHOW COLUMNS FROM users')->fetchAll(PDO::FETCH_ASSOC) as $column) {
+                    $columns[$column['Field']] = true;
+                    $columnTypes[$column['Field']] = (string)($column['Type'] ?? '');
+                }
+            } catch (Throwable $e) {
+                error_log('Could not read users columns: ' . $e->getMessage());
+            }
 
-                // Invalidate the old session id so it cannot be reused (session fixation).
-                session_regenerate_id(true);
-                $_SESSION['user_id'] = (int)$pdo->lastInsertId();
-                $_SESSION['role'] = 'student';
-                header('Location: /my-reservations.php');
-                exit;
-            } catch (PDOException $e) {
-                // The UNIQUE email constraint is the real guard against duplicates.
-                if ($e->getCode() === '23000') {
-                    $errors[] = 'An account with that email already exists.';
-                } else {
+            if (!$columns) {
+                $errors[] = 'Registration is temporarily unavailable. Please try again later.';
+            } else {
+                // The role is fixed here; it never comes from the form. Older tables
+                // used ENUM('user','admin'), so fall back to 'user' in that case.
+                $role = 'student';
+                $roleType = $columnTypes['role'] ?? '';
+                if (stripos($roleType, "'student'") === false
+                    && stripos($roleType, "'user'") !== false) {
+                    $role = 'user';
+                }
+                $insertData = [
+                    'email'         => $values['email'],
+                    'password_hash' => password_hash($password, PASSWORD_DEFAULT),
+                    'role'          => $role,
+                ];
+                if (isset($columns['full_name'])) {
+                    $insertData['full_name'] = $values['full_name'];
+                }
+
+                try {
+                    $sql = 'INSERT INTO users (' . implode(', ', array_keys($insertData)) . ')
+                            VALUES (' . implode(', ', array_fill(0, count($insertData), '?')) . ')';
+                    $insert = $pdo->prepare($sql);
+                    $insert->execute(array_values($insertData));
+
+                    // Invalidate the old session id so it cannot be reused (session fixation).
+                    session_regenerate_id(true);
+                    $_SESSION['user_id'] = (int)$pdo->lastInsertId();
+                    $_SESSION['role'] = 'student';
+                    header('Location: /my-reservations.php');
+                    exit;
+                } catch (PDOException $e) {
+                    // The UNIQUE email constraint is the real guard against duplicates.
+                    if ((string)$e->getCode() === '23000') {
+                        $errors[] = 'An account with that email already exists.';
+                    } else {
+                        error_log('Registration failed: ' . $e->getMessage());
+                        $errors[] = 'Could not create the account. Please try again later.';
+                    }
+                } catch (Throwable $e) {
                     error_log('Registration failed: ' . $e->getMessage());
                     $errors[] = 'Could not create the account. Please try again later.';
                 }
-            } catch (Throwable $e) {
-                error_log('Registration failed: ' . $e->getMessage());
-                $errors[] = 'Could not create the account. Please try again later.';
             }
         }
     }

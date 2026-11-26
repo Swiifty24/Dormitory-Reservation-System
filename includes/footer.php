@@ -290,10 +290,12 @@
             });
         });
 
-        // Close dropdown when clicking outside
-        document.addEventListener('click', () => {
+        // Close dropdowns when clicking outside
+        document.addEventListener('click', (e) => {
             langDropdown.classList.remove('open');
             langBtn.setAttribute('aria-expanded', 'false');
+            const accountMenu = document.querySelector('.account-menu');
+            if (accountMenu && !accountMenu.contains(e.target)) accountMenu.open = false;
         });
 
         // Apply saved language on load
@@ -391,7 +393,8 @@
         }
 
         // ===================== HERO SEARCH BAR (home only) =====================
-        const HERO_ROOMS = <?= json_encode($rooms ?? []) ?>;
+        // HEX flags stop database text from breaking out of this <script> block.
+        const HERO_ROOMS = <?= json_encode($rooms ?? [], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 
         /* Nearby places shown in the search dropdown.
             TODO: edit these names to match your actual surroundings. */

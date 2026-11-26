@@ -1469,16 +1469,41 @@ body[data-page] .card + .card { margin-top: 1rem; }
 /* =============================================
    PUBLIC PAGES — ACCOUNT MENU
    ============================================= */
-.nav-account { position: relative; }
-.nav-account summary {
+.nav-account { display: flex; align-items: center; gap: .15rem; }
+.account-avatar {
+    display: inline-grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: rgba(255, 209, 220, .55);
+    border: 1px solid rgba(194, 24, 91, .18);
+    color: var(--primary-dark);
+    transition: background .15s;
+}
+.account-avatar:hover { background: var(--bg); }
+.account-avatar .ic { width: 18px; height: 18px; }
+.nav-account-cta { margin-left: 1rem; }
+.account-menu { position: relative; display: flex; align-items: center; }
+.account-menu-toggle {
     cursor: pointer;
     list-style: none;
-    display: inline-flex;
-    align-items: center;
-    gap: .4rem;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 34px;
 }
-.nav-account summary::-webkit-details-marker { display: none; }
-.nav-account .ic { width: 18px; height: 18px; }
+.account-menu-toggle::-webkit-details-marker { display: none; }
+.account-menu-toggle::after {
+    content: "";
+    width: 0;
+    height: 0;
+    border: 4px solid transparent;
+    border-top-color: var(--text-muted);
+    transform: translateY(2px);
+    transition: transform .15s;
+}
+.account-menu[open] .account-menu-toggle::after { transform: rotate(180deg) translateY(-2px); }
 .account-dropdown {
     display: none;
     position: absolute;
@@ -1492,7 +1517,16 @@ body[data-page] .card + .card { margin-top: 1rem; }
     box-shadow: var(--shadow);
     z-index: 110;
 }
-.nav-account[open] .account-dropdown { display: block; }
+.account-menu[open] .account-dropdown { display: block; }
+.account-dropdown .account-book a {
+    justify-content: center;
+    min-height: 44px;
+    margin: .25rem .25rem .5rem;
+    padding: .6rem 1rem;
+    background: var(--primary);
+    color: #fff;
+}
+.account-dropdown .account-book a:hover { background: var(--primary-dark); }
 .account-dropdown a,
 .account-dropdown button {
     display: flex;
@@ -1512,6 +1546,46 @@ body[data-page] .card + .card { margin-top: 1rem; }
 .account-dropdown a:hover,
 .account-dropdown button:hover { background: rgba(255, 209, 220, .45); }
 .account-dropdown form { margin: 0; }
+
+/* =============================================
+   PUBLIC PAGES — ACCOUNT / PROFILE
+   ============================================= */
+.profile-page { display: grid; gap: 1rem; padding: 1.5rem 0 3rem; }
+.profile-summary { display: flex; align-items: center; gap: 1rem; }
+.profile-avatar {
+    display: grid;
+    place-items: center;
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    background: var(--bg);
+    color: var(--primary-dark);
+    flex: none;
+}
+.profile-avatar .ic { width: 30px; height: 30px; }
+.profile-summary h2 { font-size: 1.15rem; color: var(--primary); }
+.profile-summary p { font-size: .9rem; color: var(--text-muted); }
+.profile-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(220px, 1fr);
+    gap: 1rem;
+    align-items: start;
+}
+.profile-grid .card + .card { margin-top: 0; }
+.profile-grid h2 { font-size: 1.05rem; color: var(--primary); margin-bottom: 1rem; }
+.profile-grid h3 { font-size: .95rem; margin: 1.25rem 0 .75rem; }
+.profile-divider { border: 0; border-top: 1px solid var(--border); margin: 1.5rem 0; }
+.profile-links a { display: flex; align-items: center; gap: .5rem; padding: .5rem 0; color: var(--primary-dark); }
+.profile-links a:hover { text-decoration: underline; }
+.profile-note { font-size: .85rem; color: var(--text-muted); }
+
+/* =============================================
+   PUBLIC PAGES — SIMULATED SMS
+   ============================================= */
+.sms-simulation { border-left: 4px solid var(--primary-dark); }
+.sms-simulation h2 { font-size: 1.05rem; color: var(--primary); margin-bottom: .75rem; }
+.sms-simulation p { margin-top: .5rem; }
+.sms-simulation .sms-note { color: var(--text-muted); font-size: .85rem; }
 
 /* =============================================
    PUBLIC PAGES — CARDS, ICONS & BUTTONS
@@ -1592,6 +1666,7 @@ th, td { padding: .75rem; border-bottom: 1px solid var(--border); }
    PUBLIC PAGES — SMALL SCREENS
    ============================================= */
 @media (max-width: 768px) {
+    .account-menu { display: block; }
     .account-dropdown {
         position: static;
         min-width: 0;
@@ -1601,6 +1676,7 @@ th, td { padding: .75rem; border-bottom: 1px solid var(--border); }
     }
     .page-title-band { padding: 1.5rem 0; }
     .card { padding: 1rem; }
+    .profile-grid { grid-template-columns: 1fr; }
 }
 
 /* =============================================
