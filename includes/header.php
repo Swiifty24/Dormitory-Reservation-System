@@ -97,7 +97,7 @@ $user = current_user();
     </nav>
 
     <main class="page-main">
-      <?php if ($activeNav !== 'home'): ?>
+      <?php if ($activeNav !== 'home' && empty($hidePageTitleBand)): ?>
         <section class="page-title-band">
           <div class="container">
             <h1><?= h($pageTitle) ?></h1>
