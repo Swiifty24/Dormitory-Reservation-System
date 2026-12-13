@@ -263,6 +263,20 @@ $beds = max(1, min($beds, max(1, $maxBeds)));
 // ── Title row data ──
 $roomTitle = trim((string)$room['title']) !== '' ? trim((string)$room['title']) : 'Room ' . trim((string)($room['room_no'] ?? ''));
 $address = trim((string)($room['address'] ?? ''));
+$hasCoords = is_numeric($room['latitude'] ?? null) && is_numeric($room['longitude'] ?? null);
+$roomLat = $hasCoords ? (float)$room['latitude'] : null;
+$roomLng = $hasCoords ? (float)$room['longitude'] : null;
+if ($hasCoords && (!is_finite($roomLat) || !is_finite($roomLng)
+    || $roomLat < -90 || $roomLat > 90 || $roomLng < -180 || $roomLng > 180)) {
+    $hasCoords = false;
+}
+$roomLatStr = $hasCoords ? number_format($roomLat, 6, '.', '') : '';
+$roomLngStr = $hasCoords ? number_format($roomLng, 6, '.', '') : '';
+$osmUrl = $hasCoords
+    ? 'https://www.openstreetmap.org/?mlat=' . rawurlencode($roomLatStr)
+        . '&mlon=' . rawurlencode($roomLngStr)
+        . '#map=16/' . rawurlencode($roomLatStr) . '/' . rawurlencode($roomLngStr)
+    : '';
 $walkToCampus = $room['walk_to_campus'] ?? ($room['walk_to_campus_minutes'] ?? null);
 $walkToCampus = is_scalar($walkToCampus) && trim((string)$walkToCampus) !== '' ? trim((string)$walkToCampus) : null;
 
@@ -570,9 +584,17 @@ require_once __DIR__ . '/includes/header.php';
       <!-- e. Location card -->
       <section class="room-location card" aria-label="Location">
         <h2 class="room-card-title">Location</h2>
+        <?php if ($hasCoords): ?>
+          <div class="map-box" id="room-map"
+               data-lat="<?= h($roomLatStr) ?>"
+               data-lng="<?= h($roomLngStr) ?>"
+               aria-label="Room location map"></div>
+        <?php endif; ?>
         <p class="room-location-address"><?= icon('pin') ?><span><?= $address !== '' ? h($address) : '[TODO]' ?></span></p>
-        <!-- TODO: render map pin here later -->
-        <div class="room-map-pin" id="room-map-pin" data-map-pin aria-label="Map location"></div>
+        <?php if ($hasCoords): ?>
+          <p class="room-map-links"><a href="<?= h($osmUrl) ?>" target="_blank" rel="noopener noreferrer">Open in OpenStreetMap</a></p>
+          <p class="room-map-attrib">&copy; OpenStreetMap contributors</p>
+        <?php endif; ?>
       </section>
 
     </aside>
@@ -1127,5 +1149,27 @@ require_once __DIR__ . '/includes/header.php';
   })();
 })();
 </script>
+
+<?php if ($hasCoords): ?>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script>
+(function () {
+  'use strict';
+  var mapEl = document.getElementById('room-map');
+  if (!mapEl || typeof L === 'undefined') return;
+  var lat = parseFloat(mapEl.getAttribute('data-lat'));
+  var lng = parseFloat(mapEl.getAttribute('data-lng'));
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+  var map = L.map(mapEl, { scrollWheelZoom: false }).setView([lat, lng], 16);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+  L.marker([lat, lng], { draggable: false }).addTo(map);
+})();
+</script>
+<?php endif; ?>
 
 <?php require_once __DIR__ . '/includes/footer.php'; ?>

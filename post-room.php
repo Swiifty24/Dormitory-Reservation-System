@@ -3,6 +3,14 @@ require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/activity.php';
 require_login();
 
+const PH_LAT_MIN = 4.5;
+const PH_LAT_MAX = 21.5;
+const PH_LNG_MIN = 116.0;
+const PH_LNG_MAX = 127.0;
+const DEFAULT_MAP_LAT = 14.5995;
+const DEFAULT_MAP_LNG = 120.9842;
+const DEFAULT_MAP_ZOOM = 12;
+
 $pdo = null;
 try {
     require __DIR__ . '/db.php';
@@ -70,6 +78,10 @@ $values = [
     'price_per_month' => isset($editRoom['price_per_month']) ? (string)$editRoom['price_per_month'] : '',
     'capacity'        => isset($editRoom['capacity']) ? (string)$editRoom['capacity'] : '',
     'address'         => (string)($editRoom['address'] ?? ''),
+    'latitude'        => isset($editRoom['latitude']) && is_numeric($editRoom['latitude'])
+        ? number_format((float)$editRoom['latitude'], 6, '.', '') : '',
+    'longitude'       => isset($editRoom['longitude']) && is_numeric($editRoom['longitude'])
+        ? number_format((float)$editRoom['longitude'], 6, '.', '') : '',
 ];
 $otherAmenities = trim((string)($editRoom['other_amenities'] ?? ''));
 $selectedAmenities = [];
@@ -162,6 +174,24 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($values['address'] === '' || strlen($values['address']) > 255) {
             $errors[] = 'Address is required and must be 255 characters or fewer.';
+        }
+        if ($values['latitude'] === '' || $values['longitude'] === '') {
+            $errors[] = 'Click the map to set the room location.';
+        } elseif (!is_numeric($values['latitude']) || !is_numeric($values['longitude'])) {
+            $errors[] = 'Choose a valid location on the map.';
+        } else {
+            $lat = (float)$values['latitude'];
+            $lng = (float)$values['longitude'];
+            if (!is_finite($lat) || !is_finite($lng)
+                || $lat < -90 || $lat > 90 || $lng < -180 || $lng > 180) {
+                $errors[] = 'Choose valid map coordinates.';
+            } elseif ($lat < PH_LAT_MIN || $lat > PH_LAT_MAX
+                || $lng < PH_LNG_MIN || $lng > PH_LNG_MAX) {
+                $errors[] = 'Location must be inside the Philippines.';
+            } else {
+                $values['latitude'] = number_format($lat, 6, '.', '');
+                $values['longitude'] = number_format($lng, 6, '.', '');
+            }
         }
 
         // Nearby places: at most 8 rows, each with a name, category and walk time.
@@ -298,7 +328,8 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($isEdit) {
                     $roomId = (int)$editRoom['id'];
                     $lock = $pdo->prepare(
-                        "SELECT listing_status, title, description, price_per_month, capacity, address
+                        "SELECT listing_status, title, description, price_per_month, capacity, address,
+                                latitude, longitude
                          FROM rooms
                          WHERE id = ? AND owner_id = ?
                            AND listing_status IN ('declined', 'pending', 'approved')
@@ -311,15 +342,21 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
 
                     // An approved listing goes back for review only when public
-                    // content (text, price, capacity, address or photos) changes.
+                    // content (text, price, capacity, address, coordinates or photos) changes.
                     $contentChanged = false;
                     $newStatus = 'pending';
                     if (($currentRoom['listing_status'] ?? '') === 'approved') {
+                        $latChanged = $currentRoom['latitude'] === null
+                            || abs((float)$values['latitude'] - (float)$currentRoom['latitude']) > 0.000001;
+                        $lngChanged = $currentRoom['longitude'] === null
+                            || abs((float)$values['longitude'] - (float)$currentRoom['longitude']) > 0.000001;
                         $contentChanged = $values['title'] !== (string)($currentRoom['title'] ?? '')
                             || $values['description'] !== (string)($currentRoom['description'] ?? '')
                             || (float)$values['price_per_month'] !== (float)($currentRoom['price_per_month'] ?? 0)
                             || (int)$values['capacity'] !== (int)($currentRoom['capacity'] ?? 0)
                             || $values['address'] !== (string)($currentRoom['address'] ?? '')
+                            || $latChanged
+                            || $lngChanged
                             || $removePhotos !== []
                             || $uploads !== [];
                         $newStatus = $contentChanged ? 'pending' : 'approved';
@@ -329,7 +366,8 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         $stmt = $pdo->prepare(
                             "UPDATE rooms
                              SET title = ?, description = ?, price_per_month = ?, capacity = ?,
-                                 address = ?, other_amenities = ?, listing_status = 'pending',
+                                 address = ?, latitude = ?, longitude = ?, other_amenities = ?,
+                                 listing_status = 'pending',
                                  decline_reason = NULL, reviewed_by = NULL, reviewed_at = NULL
                              WHERE id = ? AND owner_id = ?"
                         );
@@ -337,13 +375,15 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         $stmt = $pdo->prepare(
                             "UPDATE rooms
                              SET title = ?, description = ?, price_per_month = ?, capacity = ?,
-                                 address = ?, other_amenities = ?, listing_status = 'approved'
+                                 address = ?, latitude = ?, longitude = ?, other_amenities = ?,
+                                 listing_status = 'approved'
                              WHERE id = ? AND owner_id = ?"
                         );
                     }
                     $stmt->execute([
                         $values['title'], $values['description'], $values['price_per_month'],
-                        $values['capacity'], $values['address'], $otherValue, $roomId, $userId,
+                        $values['capacity'], $values['address'], $values['latitude'],
+                        $values['longitude'], $otherValue, $roomId, $userId,
                     ]);
 
                     // Replace the old extras with the submitted ones.
@@ -352,12 +392,13 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 } else {
                     $roomNo = 'U' . bin2hex(random_bytes(4));
                     $stmt = $pdo->prepare(
-                        "INSERT INTO rooms (room_no, owner_id, title, description, price_per_month, capacity, address, other_amenities, listing_status)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')"
+                        "INSERT INTO rooms (room_no, owner_id, title, description, price_per_month, capacity, address, latitude, longitude, other_amenities, listing_status)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')"
                     );
                     $stmt->execute([
                         $roomNo, $userId, $values['title'], $values['description'],
-                        $values['price_per_month'], $values['capacity'], $values['address'], $otherValue,
+                        $values['price_per_month'], $values['capacity'], $values['address'],
+                        $values['latitude'], $values['longitude'], $otherValue,
                     ]);
                     $roomId = (int)$pdo->lastInsertId();
 
@@ -514,6 +555,22 @@ require_once __DIR__ . '/includes/header.php';
       <input type="text" name="address" maxlength="255" required value="<?= h($values['address']) ?>">
     </label>
 
+    <div class="field">
+      <span>Location on map (click or drag the marker)</span>
+      <div class="map-box" id="post-room-map"
+           data-default-lat="<?= h((string)DEFAULT_MAP_LAT) ?>"
+           data-default-lng="<?= h((string)DEFAULT_MAP_LNG) ?>"
+           data-default-zoom="<?= (int)DEFAULT_MAP_ZOOM ?>"
+           aria-label="Room location picker"></div>
+      <input type="hidden" name="latitude" id="room-lat" value="<?= h($values['latitude']) ?>">
+      <input type="hidden" name="longitude" id="room-lng" value="<?= h($values['longitude']) ?>">
+      <p class="field-hint" id="room-coords-status">
+        <?= ($values['latitude'] !== '' && $values['longitude'] !== '')
+            ? 'Pin set at ' . h($values['latitude']) . ', ' . h($values['longitude']) . '.'
+            : 'Click anywhere on the map to place the pin.' ?>
+      </p>
+    </div>
+
     <fieldset class="field amenity-field">
       <legend>Amenities</legend>
       <div class="amenity-options">
@@ -639,6 +696,78 @@ require_once __DIR__ . '/includes/header.php';
   });
 
   refresh();
+})();
+</script>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script>
+(function () {
+  'use strict';
+  var mapEl = document.getElementById('post-room-map');
+  var latInput = document.getElementById('room-lat');
+  var lngInput = document.getElementById('room-lng');
+  var statusEl = document.getElementById('room-coords-status');
+  if (!mapEl || !latInput || !lngInput || typeof L === 'undefined') return;
+
+  var defaultLat = parseFloat(mapEl.getAttribute('data-default-lat')) || 14.5995;
+  var defaultLng = parseFloat(mapEl.getAttribute('data-default-lng')) || 120.9842;
+  var defaultZoom = parseInt(mapEl.getAttribute('data-default-zoom'), 10) || 12;
+
+  var initialLat = parseFloat(latInput.value);
+  var initialLng = parseFloat(lngInput.value);
+  var hasPin = Number.isFinite(initialLat) && Number.isFinite(initialLng)
+    && latInput.value.trim() !== '' && lngInput.value.trim() !== '';
+
+  var map = L.map(mapEl).setView(
+    hasPin ? [initialLat, initialLng] : [defaultLat, defaultLng],
+    hasPin ? 15 : defaultZoom
+  );
+
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  var marker = null;
+  function setPin(latlng) {
+    var lat = latlng.lat.toFixed(6);
+    var lng = latlng.lng.toFixed(6);
+    latInput.value = lat;
+    lngInput.value = lng;
+    if (statusEl) {
+      statusEl.textContent = 'Pin set at ' + lat + ', ' + lng + '.';
+    }
+    if (!marker) {
+      marker = L.marker([latlng.lat, latlng.lng], { draggable: true }).addTo(map);
+      marker.on('dragend', function () {
+        setPin(marker.getLatLng());
+      });
+    } else {
+      marker.setLatLng(latlng);
+    }
+  }
+
+  if (hasPin) {
+    setPin({ lat: initialLat, lng: initialLng });
+  }
+
+  map.on('click', function (event) {
+    setPin(event.latlng);
+  });
+
+  var form = mapEl.closest('form');
+  if (form) {
+    form.addEventListener('submit', function (event) {
+      if (latInput.value.trim() === '' || lngInput.value.trim() === '') {
+        event.preventDefault();
+        if (statusEl) {
+          statusEl.textContent = 'Please click the map to set the room location before submitting.';
+        }
+        mapEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    });
+  }
 })();
 </script>
 
