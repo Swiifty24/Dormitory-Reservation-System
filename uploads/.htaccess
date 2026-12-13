@@ -1,12 +1,18 @@
 # PHP's built-in server ignores .htaccess: use a router that denies /uploads/*.php.
 Options -Indexes
+<IfModule mod_php.c>
+  php_flag engine off
+</IfModule>
+<IfModule mod_mime.c>
+  RemoveHandler .php .phtml .phar .php5 .php7 .php8
+</IfModule>
 <IfModule mod_authz_core.c>
-  <FilesMatch "\.(php|phtml|phar|cgi|pl|sh)$">
+  <FilesMatch "\.(?i:php[0-9]?|phtml|phar|cgi|pl|sh)$">
     Require all denied
   </FilesMatch>
 </IfModule>
 <IfModule !mod_authz_core.c>
-  <FilesMatch "\.(php|phtml|phar|cgi|pl|sh)$">
+  <FilesMatch "\.(?i:php[0-9]?|phtml|phar|cgi|pl|sh)$">
     Order allow,deny
     Deny from all
   </FilesMatch>

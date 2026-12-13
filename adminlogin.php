@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/includes/activity.php';
 
 // Already signed in as an admin? Go straight to the dashboard.
 $existingUser = current_user();
@@ -24,25 +25,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $error = 'Invalid request security token. Please try again.';
-    } elseif (!valid_login_identifier($login) || $password === '') {
-        $error = 'Invalid email or password.';
     } elseif (!$pdo) {
         $error = 'Sign-in is temporarily unavailable. Please try again later.';
+    } elseif (!valid_login_identifier($login) || $password === '') {
+        $clientIp = login_client_ip();
+        $attemptedEmail = $login !== '' ? normalize_login_identifier($login) : '';
+        if ($attemptedEmail !== '' && !login_is_throttled($pdo, $attemptedEmail, $clientIp)) {
+            login_record_failure($pdo, $attemptedEmail, $clientIp);
+            log_activity($pdo, null, 'guest', 'login_failed', null, null, $attemptedEmail);
+        }
+        $error = 'Invalid email or password.';
     } else {
         try {
-            $stmt = $pdo->prepare('SELECT id, password_hash, role FROM users WHERE email = ?');
-            $stmt->execute([normalize_login_identifier($login)]);
-            $user = $stmt->fetch(PDO::FETCH_ASSOC);
-
-            // Same message for a bad email, bad password or a non-admin account.
-            if (!$user || $user['role'] !== 'admin' || !password_verify($password, $user['password_hash'])) {
+            $normalizedLogin = normalize_login_identifier($login);
+            $clientIp = login_client_ip();
+            if (login_is_throttled($pdo, $normalizedLogin, $clientIp)) {
                 $error = 'Invalid email or password.';
             } else {
-                session_regenerate_id(true);
-                $_SESSION['user_id'] = (int)$user['id'];
-                $_SESSION['role'] = 'admin';
-                header('Location: /admin/overview.php');
-                exit;
+                $stmt = $pdo->prepare('SELECT id, password_hash, role FROM users WHERE email = ?');
+                $stmt->execute([$normalizedLogin]);
+                $user = $stmt->fetch(PDO::FETCH_ASSOC);
+
+                // Same message for a bad email, bad password or a non-admin account.
+                if (!$user || $user['role'] !== 'admin' || !password_verify($password, $user['password_hash'])) {
+                    login_record_failure($pdo, $normalizedLogin, $clientIp);
+                    log_activity($pdo, null, 'guest', 'login_failed', null, null, $normalizedLogin);
+                    $error = 'Invalid email or password.';
+                } else {
+                    login_clear_failures($pdo, $normalizedLogin, $clientIp);
+                    session_regenerate_id(true);
+                    $adminId = (int)$user['id'];
+                    $_SESSION['user_id'] = $adminId;
+                    $_SESSION['role'] = 'admin';
+                    log_activity($pdo, $adminId, 'admin', 'login_success', 'user', $adminId, null);
+                    header('Location: /admin/overview.php');
+                    exit;
+                }
             }
         } catch (Throwable $e) {
             error_log('Admin login failed: ' . $e->getMessage());

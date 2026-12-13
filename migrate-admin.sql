@@ -140,3 +140,12 @@ CREATE TABLE IF NOT EXISTS nearby_places (
   walk_minutes SMALLINT NOT NULL DEFAULT 0,
   FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE
 );
+
+-- ── login attempts (rate limit) ──
+CREATE TABLE IF NOT EXISTS login_attempts (
+  id           INT AUTO_INCREMENT PRIMARY KEY,
+  email        VARCHAR(100) NOT NULL,
+  ip           VARCHAR(45)  NOT NULL,
+  attempted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_login_attempts_lookup (email, ip, attempted_at)
+);

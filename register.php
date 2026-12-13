@@ -80,7 +80,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     $phoneDigits = preg_replace('/[\s+\-]/', '', $values['phone']);
-    if ($phoneDigits === null || !preg_match('/^\d{7,15}$/', $phoneDigits)) {
+    if (strlen($values['phone']) > 20 || $phoneDigits === null
+        || !preg_match('/^\d{7,15}$/', $phoneDigits)) {
         $errors['phone'] = 'Enter a phone number with 7 to 15 digits.';
     }
 

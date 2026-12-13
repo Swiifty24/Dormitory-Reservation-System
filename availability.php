@@ -2,6 +2,7 @@
 // Public, read-only availability endpoint for the room booking modal.
 // Returns JSON only: { "beds_free": N } (plus a generic error on failure).
 
+require_once __DIR__ . '/includes/security.php';
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 

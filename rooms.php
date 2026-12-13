@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/includes/security.php';
 $pageTitle = 'Rooms';
 $pageSubtitle = 'Browse approved rooms that fit your needs and budget.';
 $activeNav = 'rooms';
@@ -54,9 +55,10 @@ if ($pdo && !$error) {
 $where = ["r.listing_status = 'approved'"];
 $params = [];
 if ($q !== '') {
-    $where[] = '(r.title LIKE ? OR r.address LIKE ?)';
-    $params[] = '%' . $q . '%';
-    $params[] = '%' . $q . '%';
+    $qEscaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q);
+    $where[] = "(r.title LIKE ? ESCAPE '!' OR r.address LIKE ? ESCAPE '!')";
+    $params[] = '%' . $qEscaped . '%';
+    $params[] = '%' . $qEscaped . '%';
 }
 if ($maxPrice !== null) {
     $where[] = 'r.price_per_month <= ?';

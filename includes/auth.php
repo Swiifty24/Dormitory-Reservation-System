@@ -1,7 +1,5 @@
 <?php
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
+require_once __DIR__ . '/security.php';
 
 /**
  * Returns current authenticated user session data or null if guest.
@@ -9,12 +7,12 @@ if (session_status() === PHP_SESSION_NONE) {
 function current_user(): ?array {
     if (!empty($_SESSION['user_id']) && !empty($_SESSION['role'])) {
         $role = (string)$_SESSION['role'];
-        if (!in_array($role, ['student', 'admin'], true)) {
+        if (!in_array($role, ['student', 'user', 'admin'], true)) {
             return null;
         }
         return [
             'id'   => (int)$_SESSION['user_id'],
-            'role' => $role,
+            'role' => $role === 'admin' ? 'admin' : 'student',
         ];
     }
     return null;

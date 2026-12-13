@@ -13,13 +13,24 @@ $dbError = null;
 
 if (isset($pdo) && $pdo instanceof PDO) {
     try {
-        $counts['pending_rooms']  = (int)$pdo->query("SELECT COUNT(*) FROM rooms WHERE listing_status = 'pending'")->fetchColumn();
-        $counts['approved_rooms'] = (int)$pdo->query("SELECT COUNT(*) FROM rooms WHERE listing_status = 'approved'")->fetchColumn();
-        $counts['users']          = (int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn();
-        $counts['active_bookings'] = (int)$pdo->query(
+        $pendingStmt = $pdo->prepare('SELECT COUNT(*) FROM rooms WHERE listing_status = ?');
+        $pendingStmt->execute(['pending']);
+        $counts['pending_rooms'] = (int)$pendingStmt->fetchColumn();
+
+        $approvedStmt = $pdo->prepare('SELECT COUNT(*) FROM rooms WHERE listing_status = ?');
+        $approvedStmt->execute(['approved']);
+        $counts['approved_rooms'] = (int)$approvedStmt->fetchColumn();
+
+        $usersStmt = $pdo->prepare('SELECT COUNT(*) FROM users');
+        $usersStmt->execute();
+        $counts['users'] = (int)$usersStmt->fetchColumn();
+
+        $bookingsStmt = $pdo->prepare(
             "SELECT COUNT(*) FROM reservations
              WHERE status IN ('approved', 'checked_in') AND check_out >= CURDATE()"
-        )->fetchColumn();
+        );
+        $bookingsStmt->execute();
+        $counts['active_bookings'] = (int)$bookingsStmt->fetchColumn();
     } catch (Throwable $e) {
         error_log('Admin overview count error: ' . $e->getMessage());
         $dbError = 'Could not load the dashboard numbers.';

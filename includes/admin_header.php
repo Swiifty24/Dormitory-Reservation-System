@@ -8,7 +8,9 @@ $pendingListings = 0;
 try {
     require_once __DIR__ . '/../db.php';
     if (isset($pdo) && $pdo instanceof PDO) {
-        $pendingListings = (int)$pdo->query("SELECT COUNT(*) FROM rooms WHERE listing_status = 'pending'")->fetchColumn();
+        $pendingStmt = $pdo->prepare('SELECT COUNT(*) FROM rooms WHERE listing_status = ?');
+        $pendingStmt->execute(['pending']);
+        $pendingListings = (int)$pendingStmt->fetchColumn();
     }
 } catch (Throwable $e) {
     error_log('admin counts failed: ' . $e->getMessage());

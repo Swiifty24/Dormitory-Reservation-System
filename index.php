@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/includes/auth.php';
 $pageTitle = "Emvy Dorm — Find your place, Book your space";
 $activeNav = 'home';
 

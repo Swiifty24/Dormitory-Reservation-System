@@ -160,8 +160,8 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors[] = 'Description is required and must be 2000 characters or fewer.';
         }
         $price = filter_var($values['price_per_month'], FILTER_VALIDATE_FLOAT);
-        if ($price === false || $price <= 0 || $price > 99999999.99) {
-            $errors[] = 'Enter a valid monthly price.';
+        if ($price === false || $price < 1 || $price > 99999999.99) {
+            $errors[] = 'Enter a valid monthly price of at least 1.';
         } else {
             $values['price_per_month'] = number_format($price, 2, '.', '');
         }
@@ -293,7 +293,7 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     continue;
                 }
                 $tmp = (string)($photos['tmp_name'][$i] ?? '');
-                $size = (int)($photos['size'][$i] ?? 0);
+                $size = is_file($tmp) ? (int)filesize($tmp) : (int)($photos['size'][$i] ?? 0);
                 if ($errorNo !== UPLOAD_ERR_OK || !is_uploaded_file($tmp)) {
                     $errors[] = 'One of the photos could not be uploaded.';
                     continue;
@@ -302,14 +302,16 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $errors[] = 'Each photo must be under 2 MB.';
                     continue;
                 }
-                $mime = finfo_file($finfo, $tmp);
-                if (!isset($allowed[$mime])) {
+                $mime = $finfo !== false ? finfo_file($finfo, $tmp) : false;
+                if (!isset($allowed[$mime]) || @getimagesize($tmp) === false) {
                     $errors[] = 'Only JPG and PNG photos are allowed.';
                     continue;
                 }
                 $uploads[] = ['tmp' => $tmp, 'ext' => $allowed[$mime]];
             }
-            finfo_close($finfo);
+            if ($finfo !== false) {
+                finfo_close($finfo);
+            }
         }
         if ($isEdit && count($keepPhotos) + count($uploads) > 4) {
             $errors[] = 'A listing can have at most 4 photos.';
