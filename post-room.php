@@ -41,7 +41,7 @@ foreach ($allAmenities as $amenity) {
     $allowedAmenityIds[(int)$amenity['id']] = true;
 }
 
-// Edit mode: ?edit=ID or a posted room_id. Owners may edit declined or pending listings.
+// Edit mode: ?edit=ID or a posted room_id. Owners may edit any of their listings.
 $editIdRaw = $_GET['edit'] ?? ($_POST['room_id'] ?? 0);
 $editId = filter_var($editIdRaw, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 0;
 $editRoom = null;
@@ -49,7 +49,7 @@ if ($editId && $pdo) {
     try {
         $stmt = $pdo->prepare(
             "SELECT * FROM rooms
-             WHERE id = ? AND owner_id = ? AND listing_status IN ('declined', 'pending')"
+             WHERE id = ? AND owner_id = ? AND listing_status IN ('declined', 'pending', 'approved')"
         );
         $stmt->execute([$editId, $userId]);
         $editRoom = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
@@ -73,6 +73,7 @@ $values = [
 $otherAmenities = trim((string)($editRoom['other_amenities'] ?? ''));
 $selectedAmenities = [];
 $nearbyRows = [];
+$editPhotos = [];
 
 if ($isEdit) {
     try {
@@ -85,6 +86,12 @@ if ($isEdit) {
         );
         $stmt->execute([(int)$editRoom['id']]);
         $nearbyRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $stmt = $pdo->prepare(
+            'SELECT id, file_path FROM room_photos WHERE room_id = ? ORDER BY sort_order, id'
+        );
+        $stmt->execute([(int)$editRoom['id']]);
+        $editPhotos = $stmt->fetchAll(PDO::FETCH_ASSOC);
     } catch (Throwable $e) {
         error_log('edit extras load failed: ' . $e->getMessage());
     }
@@ -204,47 +211,77 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $nearbyRows = [['name' => '', 'category' => 'grocery', 'walk_minutes' => '']];
         }
 
-        // Photos are only uploaded when creating a new listing.
+        // Photos: owners can remove existing photos and/or upload new ones.
         $uploads = [];
-        if (!$isEdit) {
-            $photos = $_FILES['photos'] ?? [];
-            if (!is_array($photos)) {
-                $photos = [];
+        $removePhotoIds = [];
+        $keepPhotos = [];
+        $removePhotos = [];
+
+        if ($isEdit) {
+            $existingPhotoById = [];
+            foreach ($editPhotos as $photo) {
+                $existingPhotoById[(int)$photo['id']] = $photo;
             }
-            $names = $photos['name'] ?? [];
-            if (!is_array($names)) {
-                $names = [];
-            }
-            if (count($names) > 4) {
-                $errors[] = 'You can upload up to 4 photos.';
-            }
-            if (!$errors) {
-                $finfo = finfo_open(FILEINFO_MIME_TYPE);
-                $allowed = ['image/jpeg' => '.jpg', 'image/png' => '.png'];
-                foreach ($names as $i => $name) {
-                    $errorNo = (int)($photos['error'][$i] ?? UPLOAD_ERR_NO_FILE);
-                    if ($errorNo === UPLOAD_ERR_NO_FILE) {
-                        continue;
+            $postedRemovals = $_POST['remove_photos'] ?? [];
+            if (is_array($postedRemovals)) {
+                foreach ($postedRemovals as $photoId) {
+                    $photoId = filter_var($photoId, FILTER_VALIDATE_INT,
+                        ['options' => ['min_range' => 1]]);
+                    if ($photoId !== false && isset($existingPhotoById[(int)$photoId])) {
+                        $removePhotoIds[] = (int)$photoId;
                     }
-                    $tmp = (string)($photos['tmp_name'][$i] ?? '');
-                    $size = (int)($photos['size'][$i] ?? 0);
-                    if ($errorNo !== UPLOAD_ERR_OK || !is_uploaded_file($tmp)) {
-                        $errors[] = 'One of the photos could not be uploaded.';
-                        continue;
-                    }
-                    if ($size <= 0 || $size > 2 * 1024 * 1024) {
-                        $errors[] = 'Each photo must be under 2 MB.';
-                        continue;
-                    }
-                    $mime = finfo_file($finfo, $tmp);
-                    if (!isset($allowed[$mime])) {
-                        $errors[] = 'Only JPG and PNG photos are allowed.';
-                        continue;
-                    }
-                    $uploads[] = ['tmp' => $tmp, 'ext' => $allowed[$mime]];
                 }
-                finfo_close($finfo);
             }
+            $removePhotoIds = array_values(array_unique($removePhotoIds));
+            foreach ($editPhotos as $photo) {
+                if (in_array((int)$photo['id'], $removePhotoIds, true)) {
+                    $removePhotos[] = $photo;
+                } else {
+                    $keepPhotos[] = $photo;
+                }
+            }
+        }
+
+        $photos = $_FILES['photos'] ?? [];
+        if (!is_array($photos)) {
+            $photos = [];
+        }
+        $names = $photos['name'] ?? [];
+        if (!is_array($names)) {
+            $names = [];
+        }
+        if (count($names) > 4) {
+            $errors[] = 'You can upload up to 4 new photos.';
+        }
+        if (!$errors) {
+            $finfo = finfo_open(FILEINFO_MIME_TYPE);
+            $allowed = ['image/jpeg' => '.jpg', 'image/png' => '.png'];
+            foreach ($names as $i => $name) {
+                $errorNo = (int)($photos['error'][$i] ?? UPLOAD_ERR_NO_FILE);
+                if ($errorNo === UPLOAD_ERR_NO_FILE) {
+                    continue;
+                }
+                $tmp = (string)($photos['tmp_name'][$i] ?? '');
+                $size = (int)($photos['size'][$i] ?? 0);
+                if ($errorNo !== UPLOAD_ERR_OK || !is_uploaded_file($tmp)) {
+                    $errors[] = 'One of the photos could not be uploaded.';
+                    continue;
+                }
+                if ($size <= 0 || $size > 2 * 1024 * 1024) {
+                    $errors[] = 'Each photo must be under 2 MB.';
+                    continue;
+                }
+                $mime = finfo_file($finfo, $tmp);
+                if (!isset($allowed[$mime])) {
+                    $errors[] = 'Only JPG and PNG photos are allowed.';
+                    continue;
+                }
+                $uploads[] = ['tmp' => $tmp, 'ext' => $allowed[$mime]];
+            }
+            finfo_close($finfo);
+        }
+        if ($isEdit && count($keepPhotos) + count($uploads) > 4) {
+            $errors[] = 'A listing can have at most 4 photos.';
         }
 
         if (!$errors && !$pdo) {
@@ -260,21 +297,49 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($isEdit) {
                     $roomId = (int)$editRoom['id'];
                     $lock = $pdo->prepare(
-                        "SELECT id FROM rooms
-                         WHERE id = ? AND owner_id = ? AND listing_status IN ('declined', 'pending')
+                        "SELECT listing_status, title, description, price_per_month, capacity, address
+                         FROM rooms
+                         WHERE id = ? AND owner_id = ?
+                           AND listing_status IN ('declined', 'pending', 'approved')
                          FOR UPDATE"
                     );
                     $lock->execute([$roomId, $userId]);
-                    if (!$lock->fetchColumn()) {
+                    $currentRoom = $lock->fetch(PDO::FETCH_ASSOC);
+                    if (!$currentRoom) {
                         throw new RuntimeException('listing is no longer editable');
                     }
-                    $stmt = $pdo->prepare(
-                        "UPDATE rooms
-                         SET title = ?, description = ?, price_per_month = ?, capacity = ?,
-                             address = ?, other_amenities = ?, listing_status = 'pending',
-                             decline_reason = NULL, reviewed_by = NULL, reviewed_at = NULL
-                         WHERE id = ? AND owner_id = ?"
-                    );
+
+                    // An approved listing goes back for review only when public
+                    // content (text, price, capacity, address or photos) changes.
+                    $contentChanged = false;
+                    $newStatus = 'pending';
+                    if (($currentRoom['listing_status'] ?? '') === 'approved') {
+                        $contentChanged = $values['title'] !== (string)($currentRoom['title'] ?? '')
+                            || $values['description'] !== (string)($currentRoom['description'] ?? '')
+                            || (float)$values['price_per_month'] !== (float)($currentRoom['price_per_month'] ?? 0)
+                            || (int)$values['capacity'] !== (int)($currentRoom['capacity'] ?? 0)
+                            || $values['address'] !== (string)($currentRoom['address'] ?? '')
+                            || $removePhotos !== []
+                            || $uploads !== [];
+                        $newStatus = $contentChanged ? 'pending' : 'approved';
+                    }
+
+                    if ($newStatus === 'pending') {
+                        $stmt = $pdo->prepare(
+                            "UPDATE rooms
+                             SET title = ?, description = ?, price_per_month = ?, capacity = ?,
+                                 address = ?, other_amenities = ?, listing_status = 'pending',
+                                 decline_reason = NULL, reviewed_by = NULL, reviewed_at = NULL
+                             WHERE id = ? AND owner_id = ?"
+                        );
+                    } else {
+                        $stmt = $pdo->prepare(
+                            "UPDATE rooms
+                             SET title = ?, description = ?, price_per_month = ?, capacity = ?,
+                                 address = ?, other_amenities = ?, listing_status = 'approved'
+                             WHERE id = ? AND owner_id = ?"
+                        );
+                    }
                     $stmt->execute([
                         $values['title'], $values['description'], $values['price_per_month'],
                         $values['capacity'], $values['address'], $otherValue, $roomId, $userId,
@@ -331,8 +396,58 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     ]);
                 }
 
+                // Apply photo removals and new uploads for an existing listing.
+                if ($isEdit) {
+                    if ($removePhotos) {
+                        $deletePhoto = $pdo->prepare(
+                            'DELETE FROM room_photos WHERE id = ? AND room_id = ?'
+                        );
+                        foreach ($removePhotos as $photo) {
+                            $deletePhoto->execute([(int)$photo['id'], $roomId]);
+                        }
+                    }
+                    $sortOrder = count($keepPhotos);
+                    $insertPhoto = $pdo->prepare(
+                        'INSERT INTO room_photos (room_id, file_path, sort_order) VALUES (?, ?, ?)'
+                    );
+                    foreach ($uploads as $upload) {
+                        $name = bin2hex(random_bytes(16)) . $upload['ext'];
+                        $path = __DIR__ . '/uploads/' . $name;
+                        if (!is_dir(__DIR__ . '/uploads')) {
+                            mkdir(__DIR__ . '/uploads', 0755, true);
+                        }
+                        if (!move_uploaded_file($upload['tmp'], $path)) {
+                            throw new RuntimeException('photo move failed');
+                        }
+                        $moved[] = $path;
+                        $sortOrder++;
+                        $insertPhoto->execute([$roomId, 'uploads/' . $name, $sortOrder]);
+                    }
+                }
+
                 $pdo->commit();
-                header('Location: ' . ($isEdit ? 'my-listings.php?ok=1' : 'post-room.php?ok=1'));
+
+                // Only delete files after the database change is committed.
+                foreach ($removePhotos as $photo) {
+                    $path = __DIR__ . '/uploads/' . basename((string)$photo['file_path']);
+                    if (is_file($path)) {
+                        @unlink($path);
+                    }
+                }
+
+                if ($isEdit) {
+                    if ($newStatus === 'pending' && $contentChanged) {
+                        $message = 'Your changes were saved. This listing needs admin review again.';
+                    } elseif ($newStatus === 'pending') {
+                        $message = 'Your listing was resubmitted for admin review.';
+                    } else {
+                        $message = 'Listing updated.';
+                    }
+                    $_SESSION['listing_flash'] = ['type' => 'ok', 'message' => $message];
+                    header('Location: my-listings.php');
+                } else {
+                    header('Location: post-room.php?ok=1');
+                }
                 exit;
             } catch (Throwable $e) {
                 if ($pdo->inTransaction()) {
@@ -349,7 +464,7 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 $pageTitle = $isEdit ? 'Edit listing' : 'Post a room';
 $pageSubtitle = $isEdit
-    ? 'Update your room, then send it back for admin review.'
+    ? 'Update your room details and photos.'
     : 'List a room and send it to the admin for review.';
 $activeNav = 'rooms';
 require_once __DIR__ . '/includes/header.php';
@@ -357,6 +472,10 @@ require_once __DIR__ . '/includes/header.php';
 
   <?php if ($success): ?>
     <div class="card"><?= icon('pending') ?> Your listing was submitted for admin review.</div>
+  <?php endif; ?>
+
+  <?php if ($isEdit && ($editRoom['listing_status'] ?? '') === 'declined' && !empty($editRoom['decline_reason'])): ?>
+    <div class="card flash-err"><?= icon('decline') ?> Admin reason: <?= h((string)$editRoom['decline_reason']) ?></div>
   <?php endif; ?>
 
   <?php foreach ($errors as $error): ?>
@@ -449,13 +568,29 @@ require_once __DIR__ . '/includes/header.php';
       <button type="button" class="btn btn-soft" data-nearby-add>Add nearby place</button>
     </fieldset>
 
-    <?php if (!$isEdit): ?>
-      <label class="field">Photos (JPG or PNG, up to 4, 2 MB each)
-        <input type="file" name="photos[]" accept="image/jpeg,image/png" multiple>
-      </label>
+    <?php if ($isEdit && $editPhotos): ?>
+      <fieldset class="field">
+        <legend>Current photos</legend>
+        <div class="listing-photo-grid">
+          <?php foreach ($editPhotos as $photo): ?>
+            <label class="listing-photo">
+              <img src="<?= h('/' . ltrim((string)$photo['file_path'], '/')) ?>" alt="Room photo" loading="lazy">
+              <span>
+                <input type="checkbox" name="remove_photos[]" value="<?= (int)$photo['id'] ?>">
+                Remove
+              </span>
+            </label>
+          <?php endforeach; ?>
+        </div>
+      </fieldset>
     <?php endif; ?>
 
-    <button type="submit" class="btn btn-soft"><?= $isEdit ? 'Save &amp; resubmit' : 'Submit for review' ?></button>
+    <label class="field">
+      <?= $isEdit ? 'Add photos' : 'Photos' ?> (JPG or PNG, up to 4 total, 2 MB each)
+      <input type="file" name="photos[]" accept="image/jpeg,image/png" multiple>
+    </label>
+
+    <button type="submit" class="btn btn-soft"><?= $isEdit ? 'Save changes' : 'Submit for review' ?></button>
   </form>
   <?php endif; ?>
 

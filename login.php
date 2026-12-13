@@ -12,7 +12,10 @@ $allowedRedirects = ['/reserve.php', '/my-reservations.php', '/my-listings.php',
                      '/post-room.php', '/rooms.php', '/room.php', '/contact.php'];
 // Allow returning to reserve.php with booking params (room_id, check_in, check_out, beds).
 $reserveReturn = str_starts_with($redirect, '/reserve.php?');
-if (!in_array($redirect, $allowedRedirects, true) && !$reserveReturn || preg_match('/[\r\n]/', $redirect)) {
+// Room pages carry the room id (and booking state) in the query string.
+$roomReturn = str_starts_with($redirect, '/room.php?');
+if ((!in_array($redirect, $allowedRedirects, true) && !$reserveReturn && !$roomReturn)
+    || preg_match('/[\r\n]/', $redirect)) {
     $redirect = '/my-reservations.php';
 }
 

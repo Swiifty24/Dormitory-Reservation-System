@@ -33,7 +33,6 @@ $user = current_user();
         <ul class="nav-links" id="navLinks">
             <li><a href="/index.php"   class="nav-link <?= $activeNav === 'home' ? 'active' : '' ?>" data-i18n="nav.home">Home</a></li>
             <li><a href="/rooms.php"   class="nav-link <?= $activeNav === 'rooms' ? 'active' : '' ?>" data-i18n="nav.rooms">Rooms</a></li>
-            <li><a href="/reserve.php" class="nav-link <?= $activeNav === 'reserve' ? 'active' : '' ?>" data-i18n="nav.reserve">Reserve</a></li>
             <li><a href="/contact.php" class="nav-link <?= $activeNav === 'contact' ? 'active' : '' ?>" data-i18n="nav.contact">Contact</a></li>
             <?php if (!$user): ?>
               <li><a href="/login.php" class="nav-link">Login</a></li>
@@ -69,11 +68,11 @@ $user = current_user();
               <summary class="account-menu-toggle" aria-label="Account menu" title="Account menu"></summary>
               <ul class="account-dropdown">
                 <li class="account-book">
-                  <a href="/reserve.php" class="btn btn-primary" data-i18n="nav.bookNow">Book Now</a>
+                  <a href="/rooms.php" class="btn btn-primary" data-i18n="nav.bookNow">Book Now</a>
                 </li>
                 <li><a href="/profile.php"><?= icon('users') ?>My Profile</a></li>
                 <li><a href="/profile.php#settings"><?= icon('overview') ?>Settings</a></li>
-                <li><a href="/my-reservations.php"><?= icon('reservations') ?>My Reservations</a></li>
+                <li><a href="/my-reservations.php"><?= icon('reservations') ?>My bookings</a></li>
                 <li><a href="/my-listings.php"><?= icon('rooms') ?>My Listings</a></li>
                 <li class="account-create">
                   <a href="/post-room.php" class="create-room-btn"><?= icon('rooms') ?>Create a room</a>
@@ -91,7 +90,7 @@ $user = current_user();
             </details>
           </div>
         <?php else: ?>
-          <a href="/reserve.php" class="btn btn-primary nav-cta" data-i18n="nav.bookNow">Book Now</a>
+          <a href="/rooms.php" class="btn btn-primary nav-cta" data-i18n="nav.bookNow">Book Now</a>
         <?php endif; ?>
         <button class="hamburger" id="hamburger" aria-label="Toggle menu" aria-expanded="false" aria-controls="navLinks">
             <span></span><span></span><span></span>

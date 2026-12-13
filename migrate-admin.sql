@@ -37,6 +37,10 @@ ALTER TABLE reservations
 ALTER TABLE reservations
   MODIFY COLUMN decline_reason TEXT NULL AFTER status;
 
+ALTER TABLE reservations
+  ADD COLUMN IF NOT EXISTS guest_phone VARCHAR(30)  NULL AFTER beds,
+  ADD COLUMN IF NOT EXISTS note        VARCHAR(255) NULL AFTER guest_phone;
+
 -- ── rooms: nullable coordinates + owner-posted listings ──
 ALTER TABLE rooms
   ADD COLUMN IF NOT EXISTS latitude  DECIMAL(9,6) NULL AFTER status,

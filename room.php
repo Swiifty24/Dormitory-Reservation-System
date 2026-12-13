@@ -186,6 +186,26 @@ $capacity = max(1, (int)$room['capacity']);
 $ownerId = (int)($room['owner_id'] ?? 0);
 $isOwner = $user !== null && $ownerId > 0 && $ownerId === (int)$user['id'];
 
+// Account name/phone for the booking modal's prefilled details.
+$accountName = '';
+$accountPhone = '';
+if ($user && $pdo) {
+    try {
+        $accountStmt = $pdo->prepare('SELECT * FROM users WHERE id = ?');
+        $accountStmt->execute([(int)$user['id']]);
+        $accountRow = $accountStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+        if ($accountRow) {
+            $accountName = trim((string)($accountRow['full_name'] ?? ''));
+            $accountPhone = trim((string)($accountRow['phone'] ?? ''));
+            if ($accountName === '') {
+                $accountName = trim((string)($accountRow['email'] ?? ''));
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('room account lookup failed: ' . $e->getMessage());
+    }
+}
+
 // ── Dates + availability ──
 // Existing availability query:
 //   overlap = existing.check_in < new_out AND existing.check_out > new_in
@@ -223,7 +243,7 @@ if ($pdo) {
     try {
         $busy = $pdo->prepare(
             "SELECT COALESCE(SUM(beds), 0) FROM reservations
-             WHERE room_id = ? AND status IN ('approved', 'pending')
+             WHERE room_id = ? AND status = 'approved'
                AND check_in < ? AND check_out > ?"
         );
         $busy->execute([$id, $effOutStr, $effInStr]);
@@ -239,14 +259,6 @@ $maxBeds = $freeBeds ?? $capacity;
 $bedsReq = filter_var($_GET['beds'] ?? 1, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 $beds = $bedsReq === false ? 1 : (int)$bedsReq;
 $beds = max(1, min($beds, max(1, $maxBeds)));
-
-// ── Reserve URL (reserve.php with room_id, check_in, check_out, beds) ──
-$reserveUrl = 'reserve.php?' . http_build_query([
-    'room_id'   => $id,
-    'check_in'  => $effInStr,
-    'check_out' => $effOutStr,
-    'beds'      => $beds,
-]);
 
 // ── Title row data ──
 $roomTitle = trim((string)$room['title']) !== '' ? trim((string)$room['title']) : 'Room ' . trim((string)($room['room_no'] ?? ''));
@@ -273,6 +285,82 @@ if (is_numeric($room['price_per_bed_month'] ?? null)) {
     $pricePerBed = ((float)$room['price_per_month']) / $capacity;
 }
 $priceFormatted = $pricePerBed !== null ? number_format($pricePerBed, 2) : '[TODO]';
+
+// ── Booking modal state (flash + old values from reserve.php) ──
+$bookingFlash = $_SESSION['booking_flash'] ?? '';
+$bookingFlashType = ($_SESSION['booking_flash_type'] ?? 'err') === 'ok' ? 'ok' : 'err';
+unset($_SESSION['booking_flash'], $_SESSION['booking_flash_type']);
+
+$bookingOld = $_SESSION['booking_old'] ?? [];
+if (!is_array($bookingOld)) {
+    $bookingOld = [];
+}
+unset($_SESSION['booking_old']);
+
+$bookingOpen = (isset($_GET['book']) && $_GET['book'] === '1')
+    || isset($_GET['step'])
+    || $bookingFlash !== '';
+$bookingStep = filter_var($_GET['step'] ?? 1, FILTER_VALIDATE_INT, [
+    'options' => ['min_range' => 1, 'max_range' => 3],
+]);
+$bookingStep = $bookingStep === false || $bookingStep === null ? 1 : (int)$bookingStep;
+
+$oldIn = isset($bookingOld['check_in']) && is_string($bookingOld['check_in'])
+    ? room_parse_date($bookingOld['check_in']) : null;
+$oldOut = isset($bookingOld['check_out']) && is_string($bookingOld['check_out'])
+    ? room_parse_date($bookingOld['check_out']) : null;
+$bookingCheckIn = $oldIn ? $oldIn->format('Y-m-d') : $effInStr;
+$bookingCheckOut = $oldOut ? $oldOut->format('Y-m-d') : $effOutStr;
+if ($bookingCheckIn < $today->format('Y-m-d')) {
+    $bookingCheckIn = $today->format('Y-m-d');
+}
+if ($bookingCheckOut <= $bookingCheckIn) {
+    $bookingCheckOut = (new DateTimeImmutable($bookingCheckIn))->modify('+1 day')->format('Y-m-d');
+}
+
+$oldBeds = filter_var($bookingOld['beds'] ?? $beds, FILTER_VALIDATE_INT, [
+    'options' => ['min_range' => 1, 'max_range' => $capacity],
+]);
+$bookingBeds = $oldBeds === false || $oldBeds === null ? 1 : (int)$oldBeds;
+$bookingPhone = isset($bookingOld['phone']) && is_string($bookingOld['phone'])
+    ? trim($bookingOld['phone']) : $accountPhone;
+$bookingNote = isset($bookingOld['note']) && is_string($bookingOld['note'])
+    ? $bookingOld['note'] : '';
+if (mb_strlen($bookingNote) > 255) {
+    $bookingNote = mb_substr($bookingNote, 0, 255);
+}
+
+$bookingNights = 0;
+if ($bookingCheckIn !== '' && $bookingCheckOut !== '') {
+    $bookingInDate = room_parse_date($bookingCheckIn);
+    $bookingOutDate = room_parse_date($bookingCheckOut);
+    if ($bookingInDate && $bookingOutDate && $bookingOutDate > $bookingInDate) {
+        $bookingNights = (int)$bookingInDate->diff($bookingOutDate)->days;
+    }
+}
+$bookingTotal = round((($pricePerBed ?? 0) * $bookingBeds * $bookingNights) / 30, 2);
+$bookingCheckInNext = (new DateTimeImmutable($bookingCheckIn))->modify('+1 day')->format('Y-m-d');
+
+// Beds free for the dates prefilled in the booking form (display only; the
+// server re-checks inside the transaction when the booking is submitted).
+$bookingFreeBeds = null;
+if ($pdo && $bookingNights > 0) {
+    try {
+        $bookingBusy = $pdo->prepare(
+            "SELECT COALESCE(SUM(beds), 0) FROM reservations
+             WHERE room_id = ? AND status = 'approved'
+               AND check_in < ? AND check_out > ?"
+        );
+        $bookingBusy->execute([$id, $bookingCheckOut, $bookingCheckIn]);
+        $bookingFreeBeds = max(0, $capacity - (int)$bookingBusy->fetchColumn());
+    } catch (Throwable $e) {
+        error_log('room booking availability failed: ' . $e->getMessage());
+    }
+}
+
+// Guests are sent to login first, then returned to the room with the modal open.
+$bookReturnUrl = '/room.php?id=' . $id . '&book=1&step=1';
+$loginBookUrl = '/login.php?redirect=' . urlencode($bookReturnUrl);
 
 $description = (string)($room['description'] ?? '');
 $readMore = mb_strlen($description) > 600;
@@ -466,11 +554,13 @@ require_once __DIR__ . '/includes/header.php';
           <p class="room-error">No beds are free for those dates.</p>
         <?php endif; ?>
 
-        <!-- c. Reserve -->
+        <!-- c. Book this room -->
         <?php if ($isOwner): ?>
           <p class="room-reserve room-owner-note">This is your listing</p>
+        <?php elseif ($user): ?>
+          <a class="btn btn-primary room-reserve" href="/room.php?id=<?= $id ?>&amp;book=1&amp;step=1" data-book-open>Book this room</a>
         <?php else: ?>
-          <a class="btn btn-primary room-reserve" href="<?= h($reserveUrl) ?>">Reserve</a>
+          <a class="btn btn-primary room-reserve" href="<?= h($loginBookUrl) ?>">Book this room</a>
         <?php endif; ?>
 
         <!-- d. Listed by -->
@@ -501,15 +591,133 @@ require_once __DIR__ . '/includes/header.php';
 
 </div>
 
-<!-- Mobile fixed bottom bar: price + Reserve -->
+<!-- Mobile fixed bottom bar: price + Book this room -->
 <div class="room-mobile-bar" role="region" aria-label="Booking">
   <span class="room-mobile-price"><strong><?= h($priceFormatted) ?></strong> PHP / bed / month</span>
   <?php if ($isOwner): ?>
     <span class="room-owner-note">This is your listing</span>
+  <?php elseif ($user): ?>
+    <a class="btn btn-primary" href="/room.php?id=<?= $id ?>&amp;book=1&amp;step=1" data-book-open>Book this room</a>
   <?php else: ?>
-    <a class="btn btn-primary" href="<?= h($reserveUrl) ?>">Reserve</a>
+    <a class="btn btn-primary" href="<?= h($loginBookUrl) ?>">Book this room</a>
   <?php endif; ?>
 </div>
+
+<!-- ══════════ BOOKING MODAL (3 steps; posts to reserve.php) ══════════ -->
+<dialog class="booking-dialog" id="bookingDialog" aria-labelledby="bookingTitle"<?= $bookingOpen ? ' open' : '' ?>>
+  <form class="booking-form" id="bookingForm" method="post" action="/reserve.php"
+        data-room-id="<?= $id ?>" data-capacity="<?= $capacity ?>"
+        data-price="<?= h((string)($pricePerBed ?? 0)) ?>" data-today="<?= h($today->format('Y-m-d')) ?>"
+        data-open-step="<?= $bookingStep ?>">
+    <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+    <input type="hidden" name="room_id" value="<?= $id ?>">
+
+    <header class="booking-head">
+      <div>
+        <h2 id="bookingTitle">Book this room</h2>
+        <p class="booking-room"><?= h($roomTitle) ?><span>PHP <?= h($priceFormatted) ?> / bed / month</span></p>
+      </div>
+      <a class="booking-close" href="/room.php?id=<?= $id ?>" data-book-close aria-label="Close booking dialog">&times;</a>
+    </header>
+
+    <ol class="booking-steps" data-book-progress>
+      <li class="is-active" data-step-dot="1"><span>1</span> Dates</li>
+      <li data-step-dot="2"><span>2</span> Details</li>
+      <li data-step-dot="3"><span>3</span> Confirm</li>
+    </ol>
+    <p class="booking-live" aria-live="polite" data-book-live></p>
+
+    <?php if ($bookingFlash !== ''): ?>
+      <p class="booking-flash <?= $bookingFlashType === 'ok' ? 'is-ok' : 'is-err' ?>" role="alert"><?= h($bookingFlash) ?></p>
+    <?php endif; ?>
+
+    <!-- Step 1: dates -->
+    <section class="booking-step is-current" data-step="1" aria-labelledby="bookingStep1">
+      <h3 class="booking-step-title" id="bookingStep1">Dates</h3>
+      <div class="booking-row">
+        <div class="booking-field">
+          <label for="book-check-in">Check-in</label>
+          <input type="date" id="book-check-in" name="check_in" value="<?= h($bookingCheckIn) ?>"
+                 min="<?= h($today->format('Y-m-d')) ?>" required>
+        </div>
+        <div class="booking-field">
+          <label for="book-check-out">Check-out</label>
+          <input type="date" id="book-check-out" name="check_out" value="<?= h($bookingCheckOut) ?>"
+                 min="<?= h($bookingCheckInNext) ?>" required>
+        </div>
+      </div>
+      <div class="booking-field booking-field-beds">
+        <label for="book-beds">Beds</label>
+        <select id="book-beds" name="beds">
+          <?php for ($b = 1; $b <= $capacity; $b++): ?>
+            <option value="<?= $b ?>"<?= $b === $bookingBeds ? ' selected' : '' ?>><?= $b ?></option>
+          <?php endfor; ?>
+        </select>
+      </div>
+      <p class="booking-available" data-book-available role="status">
+        <?php if ($bookingFreeBeds !== null): ?>
+          <strong><?= $bookingFreeBeds ?></strong> of <strong><?= $capacity ?></strong> beds free for these dates
+        <?php else: ?>
+          Choose dates to see how many beds are free.
+        <?php endif; ?>
+      </p>
+      <p class="booking-error" data-book-error="1" role="alert"></p>
+      <div class="booking-actions">
+        <button type="button" class="btn btn-primary" data-book-next>Next</button>
+      </div>
+    </section>
+
+    <!-- Step 2: details -->
+    <section class="booking-step" data-step="2" aria-labelledby="bookingStep2">
+      <h3 class="booking-step-title" id="bookingStep2">Your details</h3>
+      <div class="booking-field">
+        <label for="book-name">Full name</label>
+        <input type="text" id="book-name" value="<?= h($accountName !== '' ? $accountName : 'Your account') ?>" readonly aria-readonly="true">
+      </div>
+      <div class="booking-field">
+        <label for="book-phone">Phone number</label>
+        <input type="tel" id="book-phone" name="phone" value="<?= h($bookingPhone) ?>"
+               inputmode="tel" autocomplete="tel" placeholder="0917 123 4567"
+               pattern="[0-9+\-\s]{7,30}" required>
+        <p class="booking-hint">7 to 15 digits. The owner uses this to contact you.</p>
+      </div>
+      <div class="booking-field">
+        <label for="book-note">Note <span class="booking-optional">(optional)</span></label>
+        <textarea id="book-note" name="note" maxlength="255" rows="3"
+                  placeholder="Anything the owner should know?"><?= h($bookingNote) ?></textarea>
+        <p class="booking-count"><span data-note-count><?= mb_strlen($bookingNote) ?></span> / 255</p>
+      </div>
+      <p class="booking-error" data-book-error="2" role="alert"></p>
+      <div class="booking-actions">
+        <button type="button" class="btn btn-soft" data-book-back>Back</button>
+        <button type="button" class="btn btn-primary" data-book-next>Next</button>
+      </div>
+    </section>
+
+    <!-- Step 3: confirm -->
+    <section class="booking-step" data-step="3" aria-labelledby="bookingStep3">
+      <h3 class="booking-step-title" id="bookingStep3">Confirm</h3>
+      <dl class="booking-summary">
+        <div><dt>Room</dt><dd><?= h($roomTitle) ?></dd></div>
+        <div><dt>Dates</dt><dd data-summary-dates><?= h($bookingCheckIn) ?> &rarr; <?= h($bookingCheckOut) ?></dd></div>
+        <div><dt>Nights</dt><dd data-summary-nights><?= (int)$bookingNights ?></dd></div>
+        <div><dt>Beds</dt><dd data-summary-beds><?= (int)$bookingBeds ?></dd></div>
+        <div><dt>Estimated total</dt><dd>PHP <span data-summary-total><?= h(number_format($bookingTotal, 2)) ?></span></dd></div>
+        <div><dt>Phone</dt><dd data-summary-phone><?= h($bookingPhone) ?></dd></div>
+        <div><dt>Note</dt><dd data-summary-note><?= h($bookingNote !== '' ? $bookingNote : 'None') ?></dd></div>
+      </dl>
+      <label class="booking-agree">
+        <input type="checkbox" name="agree" value="1" required>
+        <span>I agree to the house rules.</span>
+      </label>
+      <p class="booking-error" data-book-error="3" role="alert"></p>
+      <div class="booking-actions">
+        <button type="button" class="btn btn-soft" data-book-back>Back</button>
+        <button type="submit" class="btn btn-primary">Confirm booking</button>
+      </div>
+    </section>
+  </form>
+</dialog>
 
 <!-- Small vanilla-JS: photo carousel (arrows, keys, swipe, thumbnails) + read-more -->
 <script>
@@ -648,6 +856,275 @@ require_once __DIR__ . '/includes/header.php';
       button.textContent = wasCollapsed ? 'Read less' : 'Read more';
     });
   });
+
+  // ── Booking modal: 3 steps, client-side checks mirror reserve.php ──
+  (function () {
+    var dialog = document.getElementById('bookingDialog');
+    var form = document.getElementById('bookingForm');
+    if (!dialog || !form) return;
+
+    var capacity = parseInt(form.dataset.capacity, 10) || 1;
+    var pricePerBed = parseFloat(form.dataset.price) || 0;
+    var todayStr = form.dataset.today || '';
+    var openStep = parseInt(form.dataset.openStep, 10) || 1;
+
+    var steps = Array.prototype.slice.call(form.querySelectorAll('[data-step]'));
+    var dots = Array.prototype.slice.call(form.querySelectorAll('[data-step-dot]'));
+    var live = form.querySelector('[data-book-live]');
+    var availText = form.querySelector('[data-book-available]');
+    var noteCount = form.querySelector('[data-note-count]');
+    var checkIn = form.querySelector('#book-check-in');
+    var checkOut = form.querySelector('#book-check-out');
+    var bedsSel = form.querySelector('#book-beds');
+    var phone = form.querySelector('#book-phone');
+    var note = form.querySelector('#book-note');
+    var agree = form.querySelector('input[name="agree"]');
+    var nextButtons = Array.prototype.slice.call(form.querySelectorAll('[data-book-next]'));
+    var current = 1;
+    var availToken = 0;
+
+    form.classList.add('is-enhanced'); // without JS all three steps stay visible
+    form.noValidate = true; // JS checks every step; native checks would target hidden fields
+
+    function addDays(dateStr, days) {
+      var p = dateStr.split('-');
+      var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
+      d.setUTCDate(d.getUTCDate() + days);
+      return d.toISOString().slice(0, 10);
+    }
+    function nightsBetween(a, b) {
+      var p1 = a.split('-');
+      var p2 = b.split('-');
+      return Math.round((Date.UTC(+p2[0], +p2[1] - 1, +p2[2])
+        - Date.UTC(+p1[0], +p1[1] - 1, +p1[2])) / 86400000);
+    }
+    function money(n) {
+      return (Math.round(n * 100) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    }
+    function setError(step, message) {
+      var box = form.querySelector('[data-book-error="' + step + '"]');
+      if (box) box.textContent = message || '';
+    }
+    function dateCheck() {
+      var ci = checkIn.value;
+      var co = checkOut.value;
+      if (!ci || !co) return { ok: false, message: 'Choose a check-in and check-out date.' };
+      if (ci < todayStr) return { ok: false, message: 'Check-in cannot be in the past.' };
+      if (co <= ci) return { ok: false, message: 'Check-out must be after check-in.' };
+      var nights = nightsBetween(ci, co);
+      if (nights < 1 || nights > 365) return { ok: false, message: 'Stays are limited to 365 nights.' };
+      return { ok: true, nights: nights };
+    }
+    function stepOneValid() {
+      var dates = dateCheck();
+      if (!dates.ok) return false;
+      var beds = parseInt(bedsSel.value, 10);
+      return !!beds && beds >= 1 && beds <= capacity;
+    }
+    function refreshNextState() {
+      nextButtons.forEach(function (button) {
+        var section = button.closest('[data-step]');
+        var step = section ? parseInt(section.dataset.step, 10) : 0;
+        if (step === 1) button.disabled = !stepOneValid();
+      });
+    }
+    function validateStep(step) {
+      setError(step, '');
+      if (step === 1) {
+        var dates = dateCheck();
+        if (!dates.ok) { setError(1, dates.message); return false; }
+        var beds = parseInt(bedsSel.value, 10);
+        if (!beds || beds < 1 || beds > capacity) {
+          setError(1, 'Choose between 1 and ' + capacity + ' beds.');
+          return false;
+        }
+        return true;
+      }
+      if (step === 2) {
+        var digits = (phone.value || '').replace(/[\s+\-]/g, '');
+        if (!/^\d{7,15}$/.test(digits)) {
+          setError(2, 'Enter a phone number with 7 to 15 digits.');
+          return false;
+        }
+        if (note.value.length > 255) {
+          setError(2, 'The note must be 255 characters or fewer.');
+          return false;
+        }
+        return true;
+      }
+      if (step === 3) {
+        if (!agree || !agree.checked) {
+          setError(3, 'Please agree to the house rules to confirm your booking.');
+          return false;
+        }
+        return true;
+      }
+      return true;
+    }
+    function updateSummary() {
+      var dates = dateCheck();
+      var nights = dates.ok ? dates.nights : 0;
+      var beds = parseInt(bedsSel.value, 10) || 0;
+      var put = function (key, text) {
+        var el = form.querySelector('[data-summary-' + key + ']');
+        if (el) el.textContent = text;
+      };
+      put('dates', (checkIn.value || '—') + ' → ' + (checkOut.value || '—'));
+      put('nights', String(nights));
+      put('beds', String(beds));
+      put('total', money(pricePerBed * beds * nights / 30));
+      put('phone', (phone.value || '').trim() || '—');
+      put('note', (note.value || '').trim() || 'None');
+    }
+    function setStep(step, focus) {
+      current = Math.max(1, Math.min(3, step));
+      steps.forEach(function (el) {
+        el.classList.toggle('is-current', parseInt(el.dataset.step, 10) === current);
+      });
+      dots.forEach(function (el) {
+        var n = parseInt(el.dataset.stepDot, 10);
+        el.classList.toggle('is-active', n === current);
+        el.classList.toggle('is-done', n < current);
+      });
+      if (current === 3) updateSummary();
+      if (live) {
+        live.textContent = 'Step ' + current + ' of 3: '
+          + (current === 1 ? 'Dates' : current === 2 ? 'Details' : 'Confirm');
+      }
+      if (focus) {
+        var first = steps[current - 1].querySelector('input:not([type="hidden"]), select, textarea');
+        if (first) first.focus();
+      }
+    }
+    function refreshAvailability() {
+      if (!availText) return;
+      var ci = checkIn.value;
+      var co = checkOut.value;
+      if (!ci || !co || ci < todayStr || co <= ci) {
+        availText.textContent = 'Choose dates to see how many beds are free.';
+        return;
+      }
+      var token = ++availToken;
+      availText.textContent = 'Checking beds…';
+      var query = new URLSearchParams({
+        room_id: form.dataset.roomId,
+        check_in: ci,
+        check_out: co
+      });
+      fetch('/availability.php?' + query.toString(), { headers: { Accept: 'application/json' } })
+        .then(function (response) {
+          return response.json().then(function (data) {
+            if (!response.ok) throw new Error((data && data.error) || 'unavailable');
+            return data;
+          });
+        })
+        .then(function (data) {
+          if (token !== availToken) return;
+          var free = parseInt(data.beds_free, 10);
+          if (isNaN(free)) {
+            availText.textContent = 'Beds free could not be checked right now.';
+            return;
+          }
+          availText.textContent = free + ' of ' + capacity + ' beds free for these dates';
+          var wanted = parseInt(bedsSel.value, 10) || 1;
+          if (free < wanted) {
+            availText.textContent += ' — only ' + free + ' free for the beds you chose.';
+          }
+        })
+        .catch(function () {
+          if (token === availToken) {
+            availText.textContent = 'Beds free could not be checked right now.';
+          }
+        });
+    }
+    function openDialog(step) {
+      if (dialog.hasAttribute('open')) dialog.removeAttribute('open');
+      if (typeof dialog.showModal === 'function') {
+        try { dialog.showModal(); } catch (err) { dialog.setAttribute('open', ''); }
+      } else {
+        dialog.setAttribute('open', '');
+      }
+      setStep(step || 1, true);
+      refreshAvailability();
+      refreshNextState();
+    }
+    function closeDialog() {
+      if (typeof dialog.close === 'function') dialog.close();
+      else dialog.removeAttribute('open');
+    }
+
+    document.querySelectorAll('[data-book-open]').forEach(function (button) {
+      button.addEventListener('click', function (event) {
+        event.preventDefault();
+        openDialog(openStep);
+      });
+    });
+    var closeButton = form.querySelector('[data-book-close]');
+    if (closeButton) {
+      closeButton.addEventListener('click', function (event) {
+        event.preventDefault();
+        closeDialog();
+      });
+    }
+    dialog.addEventListener('click', function (event) {
+      if (event.target === dialog) closeDialog(); // backdrop click
+    });
+
+    form.querySelectorAll('[data-book-next]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        if (validateStep(current)) setStep(current + 1, true);
+      });
+    });
+    form.querySelectorAll('[data-book-back]').forEach(function (button) {
+      button.addEventListener('click', function () { setStep(current - 1, true); });
+    });
+    form.addEventListener('submit', function (event) {
+      for (var s = 1; s <= 3; s++) {
+        if (!validateStep(s)) {
+          event.preventDefault();
+          setStep(s, true);
+          return;
+        }
+      }
+    });
+
+    checkIn.addEventListener('change', function () {
+      if (checkIn.value) {
+        var next = addDays(checkIn.value, 1);
+        checkOut.min = next;
+        if (!checkOut.value || checkOut.value <= checkIn.value) {
+          checkOut.value = next;
+        }
+      }
+      setError(1, '');
+      refreshAvailability();
+      refreshNextState();
+      updateSummary();
+    });
+    checkOut.addEventListener('change', function () {
+      setError(1, '');
+      refreshAvailability();
+      refreshNextState();
+      updateSummary();
+    });
+    bedsSel.addEventListener('change', function () {
+      refreshAvailability();
+      refreshNextState();
+      updateSummary();
+    });
+    phone.addEventListener('input', updateSummary);
+    note.addEventListener('input', function () {
+      if (noteCount) noteCount.textContent = String(note.value.length);
+      updateSummary();
+    });
+
+    if (dialog.hasAttribute('open')) {
+      openDialog(openStep);
+    } else {
+      setStep(1, false);
+    }
+    refreshNextState();
+  })();
 })();
 </script>
 
