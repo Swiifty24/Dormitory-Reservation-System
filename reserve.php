@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/includes/activity.php';
 
 // Booking submissions are POST-only. A GET just sends visitors back to browse.
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
@@ -247,8 +248,19 @@ try {
         $values['phone'],
         $values['note'] !== '' ? $values['note'] : null,
     ]);
+    $reservationId = (int)$pdo->lastInsertId();
 
     $pdo->commit();
+
+    log_activity(
+        $pdo,
+        $userId,
+        'user',
+        'booking_created',
+        'reservation',
+        $reservationId,
+        'Room #' . $roomId . ' (' . $values['check_in'] . ' to ' . $values['check_out'] . ')'
+    );
 
     $_SESSION['booking_flash'] = 'Booking confirmed for ' . $nights . ' night'
         . ($nights === 1 ? '' : 's') . '. Estimated total: PHP ' . number_format($total, 2) . '.';

@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/includes/activity.php';
 
 function h($value): string
 {
@@ -42,23 +43,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $error = 'Invalid request security token. Please try again.';
     } elseif (!valid_login_identifier($login) || $password === '') {
+        if ($pdo && $login !== '') {
+            log_activity($pdo, null, 'guest', 'login_failed', null, null, $login);
+        }
         $error = 'Invalid email or password.';
     } elseif (!$pdo) {
         $error = 'Sign-in is temporarily unavailable. Please try again later.';
     } else {
         try {
+            $normalizedLogin = normalize_login_identifier($login);
             $stmt = $pdo->prepare('SELECT id, password_hash, role FROM users WHERE email = ?');
-            $stmt->execute([normalize_login_identifier($login)]);
+            $stmt->execute([$normalizedLogin]);
             $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
             // Same message for a bad email, a bad password or an unknown role.
             if (!$user || !in_array($user['role'], ['student', 'user', 'admin'], true)
                 || !password_verify($password, $user['password_hash'])) {
+                log_activity($pdo, null, 'guest', 'login_failed', null, null, $normalizedLogin);
                 $error = 'Invalid email or password.';
             } else {
                 session_regenerate_id(true);
-                $_SESSION['user_id'] = (int)$user['id'];
+                $loggedUserId = (int)$user['id'];
+                $_SESSION['user_id'] = $loggedUserId;
                 $_SESSION['role'] = $user['role'] === 'admin' ? 'admin' : 'student';
+                $actorRole = $_SESSION['role'] === 'admin' ? 'admin' : 'user';
+                log_activity($pdo, $loggedUserId, $actorRole, 'login_success', 'user', $loggedUserId, null);
                 header('Location: ' . ($_SESSION['role'] === 'admin' ? '/admin/overview.php' : $redirect));
                 exit;
             }

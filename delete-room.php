@@ -3,6 +3,7 @@
 // Refuses while the room still has approved bookings that have not checked out.
 
 require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/includes/activity.php';
 require_login();
 
 function delete_room_not_found(): void
@@ -58,16 +59,19 @@ if (!$pdo) {
 }
 
 $photoFiles = [];
+$roomTitle = '';
 try {
     $pdo->beginTransaction();
 
     // The room lock keeps this in step with reserve.php's booking transaction.
-    $lock = $pdo->prepare('SELECT id FROM rooms WHERE id = ? AND owner_id = ? FOR UPDATE');
+    $lock = $pdo->prepare('SELECT id, title FROM rooms WHERE id = ? AND owner_id = ? FOR UPDATE');
     $lock->execute([$roomId, $userId]);
-    if (!$lock->fetchColumn()) {
+    $lockedRoom = $lock->fetch(PDO::FETCH_ASSOC);
+    if (!$lockedRoom) {
         $pdo->rollBack();
         delete_room_not_found();
     }
+    $roomTitle = trim((string)($lockedRoom['title'] ?? ''));
 
     $active = $pdo->prepare(
         "SELECT COUNT(*) FROM reservations
@@ -92,6 +96,7 @@ try {
     $pdo->prepare('DELETE FROM rooms WHERE id = ? AND owner_id = ?')->execute([$roomId, $userId]);
 
     $pdo->commit();
+    log_activity($pdo, $userId, 'user', 'room_deleted', 'room', $roomId, $roomTitle !== '' ? $roomTitle : null);
 } catch (Throwable $e) {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();

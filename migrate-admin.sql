@@ -70,13 +70,32 @@ CREATE TABLE IF NOT EXISTS room_photos (
 
 -- ── activity log ──
 CREATE TABLE IF NOT EXISTS activity_log (
-  id         INT AUTO_INCREMENT PRIMARY KEY,
-  admin_id   INT          NOT NULL,
-  action     VARCHAR(100) NOT NULL,
-  target     VARCHAR(255) NULL,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  id          INT AUTO_INCREMENT PRIMARY KEY,
+  admin_id    INT          NULL,
+  actor_id    INT          NULL,
+  actor_role  ENUM('guest','user','admin') NOT NULL DEFAULT 'guest',
+  action      VARCHAR(50)  NOT NULL,
+  target      VARCHAR(255) NULL,
+  target_type VARCHAR(30)  NULL,
+  target_id   INT          NULL,
+  details     VARCHAR(255) NULL,
+  ip          VARCHAR(45)  NULL,
+  created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (admin_id) REFERENCES users(id)
 );
+
+ALTER TABLE activity_log
+  MODIFY COLUMN admin_id INT NULL,
+  ADD COLUMN IF NOT EXISTS actor_id INT NULL AFTER admin_id,
+  ADD COLUMN IF NOT EXISTS actor_role ENUM('guest','user','admin') NOT NULL DEFAULT 'guest' AFTER actor_id,
+  MODIFY COLUMN action VARCHAR(50) NOT NULL,
+  ADD COLUMN IF NOT EXISTS target_type VARCHAR(30) NULL AFTER target,
+  ADD COLUMN IF NOT EXISTS target_id INT NULL AFTER target_type,
+  ADD COLUMN IF NOT EXISTS details VARCHAR(255) NULL AFTER target_id,
+  ADD COLUMN IF NOT EXISTS ip VARCHAR(45) NULL AFTER details,
+  ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP AFTER ip,
+  ADD INDEX IF NOT EXISTS idx_activity_created_at (created_at),
+  ADD INDEX IF NOT EXISTS idx_activity_actor_id (actor_id);
 
 -- ── amenities + nearby places ──
 CREATE TABLE IF NOT EXISTS amenities (

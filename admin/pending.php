@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/activity.php';
 require_role('admin');
 
 try {
@@ -53,8 +54,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                  WHERE id = ? AND listing_status = 'pending'"
             );
             $upd->execute([$adminId, $id]);
-            $logAction = 'listing_approved';
             $_SESSION['flash_msg'] = 'Room approved.';
+            $pdo->commit();
+            log_activity(
+                $pdo,
+                $adminId,
+                'admin',
+                'room_approved',
+                'room',
+                $id,
+                trim((string)$row['title']) !== '' ? (string)$row['title'] : null
+            );
         } else {
             $upd = $pdo->prepare(
                 "UPDATE rooms SET listing_status = 'declined', decline_reason = ?,
@@ -62,12 +72,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                  WHERE id = ? AND listing_status = 'pending'"
             );
             $upd->execute([$reason, $adminId, $id]);
-            $logAction = 'listing_declined';
             $_SESSION['flash_msg'] = 'Room declined: ' . $reason;
+            $pdo->commit();
+            log_activity($pdo, $adminId, 'admin', 'room_declined', 'room', $id, $reason);
         }
-        $log = $pdo->prepare('INSERT INTO activity_log (admin_id, action, target) VALUES (?, ?, ?)');
-        $log->execute([$adminId, $logAction, 'Listing #' . $id . ' (' . $row['title'] . ')']);
-        $pdo->commit();
     } catch (RuntimeException $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();

@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/includes/activity.php';
 require_login();
 
 $pdo = null;
@@ -436,6 +437,11 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 if ($isEdit) {
+                    if (($currentRoom['listing_status'] ?? '') === 'declined') {
+                        log_activity($pdo, $userId, 'user', 'room_resubmitted', 'room', $roomId, $values['title']);
+                    } else {
+                        log_activity($pdo, $userId, 'user', 'room_updated', 'room', $roomId, $values['title']);
+                    }
                     if ($newStatus === 'pending' && $contentChanged) {
                         $message = 'Your changes were saved. This listing needs admin review again.';
                     } elseif ($newStatus === 'pending') {
@@ -446,6 +452,7 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $_SESSION['listing_flash'] = ['type' => 'ok', 'message' => $message];
                     header('Location: my-listings.php');
                 } else {
+                    log_activity($pdo, $userId, 'user', 'room_created', 'room', $roomId, $values['title']);
                     header('Location: post-room.php?ok=1');
                 }
                 exit;

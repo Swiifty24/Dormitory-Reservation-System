@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/includes/activity.php';
 require_login();
 
 $userId = (int)current_user()['id'];
@@ -42,6 +43,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($stmt->rowCount() === 0) {
                     $errors[] = 'That reservation can no longer be cancelled.';
                 } else {
+                    log_activity($pdo, $userId, 'user', 'booking_cancelled', 'reservation', (int)$id, null);
                     header('Location: my-reservations.php?ok=1');
                     exit;
                 }

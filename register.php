@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/includes/activity.php';
 
 function h($value): string
 {
@@ -152,8 +153,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 // Invalidate the old session id so it cannot be reused (session fixation).
                 session_regenerate_id(true);
-                $_SESSION['user_id'] = (int)$pdo->lastInsertId();
+                $newUserId = (int)$pdo->lastInsertId();
+                $_SESSION['user_id'] = $newUserId;
                 $_SESSION['role'] = 'student';
+                log_activity($pdo, $newUserId, 'user', 'register', 'user', $newUserId, $values['email']);
                 $_SESSION['profile_flash'] = 'Welcome to EMVY! Your account has been created.';
                 header('Location: ' . $requestedRedirect);
                 exit;
