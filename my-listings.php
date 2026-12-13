@@ -13,37 +13,6 @@ $userId = (int)current_user()['id'];
 $errors = [];
 $success = isset($_GET['ok']);
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!csrf_verify($_POST['csrf_token'] ?? null)) {
-        $errors[] = 'Invalid request security token. Please try again.';
-    } elseif (!$pdo) {
-        $errors[] = 'Listings are temporarily unavailable. Please try again later.';
-    } else {
-        $roomId = filter_var($_POST['room_id'] ?? 0, FILTER_VALIDATE_INT,
-            ['options' => ['min_range' => 1]]);
-        if (!$roomId) {
-            $errors[] = 'Invalid listing.';
-        } else {
-            try {
-                $stmt = $pdo->prepare(
-                    "UPDATE rooms SET listing_status = 'pending', decline_reason = NULL
-                     WHERE id = ? AND owner_id = ? AND listing_status = 'declined'"
-                );
-                $stmt->execute([$roomId, $userId]);
-                if ($stmt->rowCount() === 0) {
-                    $errors[] = 'That listing is not available for resubmission.';
-                } else {
-                    header('Location: my-listings.php?ok=1');
-                    exit;
-                }
-            } catch (Throwable $e) {
-                error_log('resubmit failed: ' . $e->getMessage());
-                $errors[] = 'Could not resubmit the listing. Please try again.';
-            }
-        }
-    }
-}
-
 $rows = [];
 if ($pdo) {
     try {
@@ -97,11 +66,7 @@ require_once __DIR__ . '/includes/header.php';
 
       <?php if ($status === 'declined'): ?>
         <p><?= icon('decline') ?>Reason: <?= h($row['decline_reason'] ?? '') ?></p>
-        <form method="post">
-          <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
-          <input type="hidden" name="room_id" value="<?= (int)$row['id'] ?>">
-          <button type="submit" class="btn btn-soft">Edit &amp; Resubmit</button>
-        </form>
+        <a class="btn btn-soft" href="post-room.php?edit=<?= (int)$row['id'] ?>">Edit &amp; Resubmit</a>
       <?php endif; ?>
     </article>
   <?php endforeach; ?>

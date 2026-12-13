@@ -73,3 +73,47 @@ CREATE TABLE IF NOT EXISTS activity_log (
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (admin_id) REFERENCES users(id)
 );
+
+-- ── amenities + nearby places ──
+CREATE TABLE IF NOT EXISTS amenities (
+  id    INT AUTO_INCREMENT PRIMARY KEY,
+  code  VARCHAR(50) NOT NULL,
+  label VARCHAR(80) NOT NULL,
+  icon  VARCHAR(50) NOT NULL DEFAULT '',
+  CONSTRAINT amenities_code_unique UNIQUE (code)
+);
+
+INSERT IGNORE INTO amenities (code, label, icon) VALUES
+  ('aircon',       'Aircon',            'aircon'),
+  ('wifi',         'Wi-Fi',             'wifi'),
+  ('private_bath', 'Private bathroom',  'bath'),
+  ('kitchen',      'Kitchen',           'kitchen'),
+  ('laundry',      'Laundry',           'laundry'),
+  ('parking',      'Parking',           'parking'),
+  ('cctv',         'CCTV',              'cctv'),
+  ('study_area',   'Study area',        'study'),
+  ('water_heater', 'Water heater',      'heater'),
+  ('furnished',    'Furnished',         'furnished'),
+  ('pets_allowed', 'Pets allowed',      'pets'),
+  ('access_24h',   '24/7 access',       'clock24');
+
+CREATE TABLE IF NOT EXISTS room_amenities (
+  room_id    INT NOT NULL,
+  amenity_id INT NOT NULL,
+  PRIMARY KEY (room_id, amenity_id),
+  FOREIGN KEY (room_id)    REFERENCES rooms(id)     ON DELETE CASCADE,
+  FOREIGN KEY (amenity_id) REFERENCES amenities(id) ON DELETE CASCADE
+);
+
+ALTER TABLE rooms
+  ADD COLUMN IF NOT EXISTS other_amenities VARCHAR(255) NULL AFTER description;
+
+CREATE TABLE IF NOT EXISTS nearby_places (
+  id           INT AUTO_INCREMENT PRIMARY KEY,
+  room_id      INT NOT NULL,
+  name         VARCHAR(80) NOT NULL,
+  category     ENUM('grocery','convenience','pharmacy','laundry','restaurant','school','transport','other')
+               NOT NULL DEFAULT 'other',
+  walk_minutes SMALLINT NOT NULL DEFAULT 0,
+  FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE
+);

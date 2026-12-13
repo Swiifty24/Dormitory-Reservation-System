@@ -158,7 +158,7 @@ if ($hasDb) {
     try {
         if ($tab === 'listings') {
             $stmt = $pdo->prepare(
-                "SELECT r.id, r.title, r.price_per_month, r.capacity, r.address, r.created_at,
+                "SELECT r.id, r.title, r.price_per_month, r.capacity, r.address, r.other_amenities, r.created_at,
                         COALESCE(NULLIF(u.full_name, ''), u.email, 'Unknown') AS owner_name,
                         (SELECT rp.file_path FROM room_photos rp WHERE rp.room_id = r.id
                          ORDER BY rp.sort_order, rp.id LIMIT 1) AS cover
@@ -168,6 +168,38 @@ if ($hasDb) {
             );
             $stmt->execute();
             $listings = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+            $amenitiesByRoom = [];
+            $nearbyByRoom = [];
+            if ($listings) {
+                try {
+                    $ids = array_map('intval', array_column($listings, 'id'));
+                    $placeholders = implode(',', array_fill(0, count($ids), '?'));
+                    $aStmt = $pdo->prepare(
+                        "SELECT ra.room_id, a.label, a.icon
+                         FROM room_amenities ra
+                         JOIN amenities a ON a.id = ra.amenity_id
+                         WHERE ra.room_id IN ($placeholders)
+                         ORDER BY a.label"
+                    );
+                    $aStmt->execute($ids);
+                    foreach ($aStmt->fetchAll(PDO::FETCH_ASSOC) as $amenity) {
+                        $amenitiesByRoom[(int)$amenity['room_id']][] = $amenity;
+                    }
+                    $nStmt = $pdo->prepare(
+                        "SELECT room_id, name, category, walk_minutes
+                         FROM nearby_places
+                         WHERE room_id IN ($placeholders)
+                         ORDER BY category, name"
+                    );
+                    $nStmt->execute($ids);
+                    foreach ($nStmt->fetchAll(PDO::FETCH_ASSOC) as $place) {
+                        $nearbyByRoom[(int)$place['room_id']][] = $place;
+                    }
+                } catch (Throwable $e) {
+                    error_log('pending extras query failed: ' . $e->getMessage());
+                }
+            }
         } else {
             $stmt = $pdo->prepare(
                 "SELECT rv.id, rv.check_in, rv.check_out, rv.beds, rv.created_at,
@@ -246,6 +278,46 @@ if ($hasDb) {
                       <button type="submit" class="btn btn-soft">Save decline</button>
                     </form>
                   </details>
+                </div>
+              </td>
+            </tr>
+            <?php
+            $rowAmenities = $amenitiesByRoom[(int)$row['id']] ?? [];
+            $rowNearby = $nearbyByRoom[(int)$row['id']] ?? [];
+            ?>
+            <tr class="pending-detail">
+              <td colspan="9">
+                <div class="pending-extras">
+                  <div>
+                    <h3>Amenities</h3>
+                    <?php if ($rowAmenities): ?>
+                      <ul class="room-chips">
+                        <?php foreach ($rowAmenities as $amenity): ?>
+                          <li class="room-chip"><?= icon((string)$amenity['icon']) ?><span><?= h((string)$amenity['label']) ?></span></li>
+                        <?php endforeach; ?>
+                      </ul>
+                    <?php else: ?>
+                      <p class="pending-empty">None listed.</p>
+                    <?php endif; ?>
+                    <?php if (!empty($row['other_amenities'])): ?>
+                      <p class="room-other-amenities">Other: <?= h((string)$row['other_amenities']) ?></p>
+                    <?php endif; ?>
+                  </div>
+                  <div>
+                    <h3>Nearby</h3>
+                    <?php if ($rowNearby): ?>
+                      <ul class="pending-nearby">
+                        <?php foreach ($rowNearby as $place): ?>
+                          <li>
+                            <span><?= h((string)$place['name']) ?></span>
+                            <span><?= h(ucfirst((string)$place['category'])) ?> · <?= (int)$place['walk_minutes'] ?> min walk</span>
+                          </li>
+                        <?php endforeach; ?>
+                      </ul>
+                    <?php else: ?>
+                      <p class="pending-empty">None listed.</p>
+                    <?php endif; ?>
+                  </div>
                 </div>
               </td>
             </tr>

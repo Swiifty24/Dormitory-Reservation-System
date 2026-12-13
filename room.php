@@ -136,38 +136,36 @@ if (!$room) {
     room_not_found();
 }
 
-// ── Amenities (skip card if the amenities tables don't exist yet) ──
-// TODO: add `amenities` + `room_amenities` tables; card is skipped until then.
+// ── Amenities (tables may be missing until the migration is run) ──
 $amenities = [];
 $amenitiesAvailable = false;
 $otherAmenities = trim((string)($room['other_amenities'] ?? ''));
 if ($pdo) {
     try {
         $amenStmt = $pdo->prepare(
-            'SELECT a.*
+            'SELECT a.id, a.code, a.label, a.icon
              FROM room_amenities ra
              JOIN amenities a ON a.id = ra.amenity_id
              WHERE ra.room_id = ?
-             ORDER BY a.name'
+             ORDER BY a.label'
         );
         $amenStmt->execute([$id]);
         $amenities = $amenStmt->fetchAll(PDO::FETCH_ASSOC);
         $amenitiesAvailable = true;
     } catch (Throwable $e) {
-        // TODO: amenities tables missing — skip card, never fail.
+        error_log('room amenities query failed: ' . $e->getMessage());
         $amenities = [];
         $amenitiesAvailable = false;
     }
 }
 
-// ── Nearby places (skip card if the table doesn't exist yet) ──
-// TODO: add `nearby_places` table; card is hidden until then.
+// ── Nearby places (table may be missing until the migration is run) ──
 $nearby = [];
 $nearbyAvailable = false;
 if ($pdo) {
     try {
         $nearStmt = $pdo->prepare(
-            'SELECT *
+            'SELECT name, category, walk_minutes
              FROM nearby_places
              WHERE room_id = ?
              ORDER BY category, name'
@@ -176,7 +174,7 @@ if ($pdo) {
         $nearby = $nearStmt->fetchAll(PDO::FETCH_ASSOC);
         $nearbyAvailable = true;
     } catch (Throwable $e) {
-        // TODO: nearby table missing — skip card, never fail.
+        error_log('room nearby query failed: ' . $e->getMessage());
         $nearby = [];
         $nearbyAvailable = false;
     }
@@ -359,7 +357,7 @@ require_once __DIR__ . '/includes/header.php';
             <?php foreach ($amenities as $amenity): ?>
               <li class="room-chip">
                 <?= room_icon((string)($amenity['icon'] ?? ''), 'approve') ?>
-                <span><?= h((string)($amenity['name'] ?? $amenity['label'] ?? '')) ?></span>
+                <span><?= h((string)($amenity['label'] ?? '')) ?></span>
               </li>
             <?php endforeach; ?>
           </ul>
@@ -368,31 +366,44 @@ require_once __DIR__ . '/includes/header.php';
           <?php endif; ?>
         </section>
       <?php endif; ?>
-      <?php /* TODO: amenities card hidden — `amenities` / `room_amenities` tables not present. */ ?>
 
       <!-- d. Nearby -->
       <?php if ($nearbyAvailable && count($nearby) > 0): ?>
         <section class="room-card card room-nearby" aria-label="Nearby">
           <h2 class="room-card-title">Nearby</h2>
           <?php
-          $byCategory = [];
+          $nearbyCategoryMeta = [
+              'grocery'     => ['label' => 'Grocery', 'icon' => 'store'],
+              'convenience' => ['label' => 'Convenience store', 'icon' => 'store'],
+              'pharmacy'    => ['label' => 'Pharmacy', 'icon' => 'pharmacy'],
+              'laundry'     => ['label' => 'Laundry', 'icon' => 'laundry'],
+              'restaurant'  => ['label' => 'Restaurant', 'icon' => 'food'],
+              'school'      => ['label' => 'School', 'icon' => 'school'],
+              'transport'   => ['label' => 'Transport', 'icon' => 'transport'],
+              'other'       => ['label' => 'Other', 'icon' => 'pin'],
+          ];
+          $nearbyGroups = [];
           foreach ($nearby as $place) {
-              $cat = trim((string)($place['category'] ?? '')) ?: 'Other';
-              $byCategory[$cat][] = $place;
+              $cat = strtolower(trim((string)($place['category'] ?? '')));
+              if (!isset($nearbyCategoryMeta[$cat])) {
+                  $cat = 'other';
+              }
+              $nearbyGroups[$cat][] = $place;
           }
           ?>
-          <?php foreach ($byCategory as $category => $places): ?>
+          <?php foreach ($nearbyGroups as $category => $places): ?>
+            <?php $meta = $nearbyCategoryMeta[$category]; ?>
             <div class="room-nearby-group">
               <h3 class="room-nearby-category">
-                <?= room_icon(strtolower((string)preg_replace('/[^a-z0-9]+/i', '-', $category)), 'pin') ?>
-                <span><?= h($category) ?></span>
+                <?= room_icon($meta['icon'], 'pin') ?>
+                <span><?= h($meta['label']) ?></span>
               </h3>
               <ul class="room-nearby-list">
                 <?php foreach ($places as $place): ?>
                   <li>
                     <span class="room-nearby-name"><?= h((string)($place['name'] ?? '')) ?></span>
-                    <?php if (isset($place['walking_minutes']) && is_numeric($place['walking_minutes'])): ?>
-                      <span class="room-nearby-walk"><?= icon('walk') ?><?= (int)$place['walking_minutes'] ?> min walk</span>
+                    <?php if (isset($place['walk_minutes']) && is_numeric($place['walk_minutes']) && (int)$place['walk_minutes'] > 0): ?>
+                      <span class="room-nearby-walk"><?= icon('walk') ?><?= (int)$place['walk_minutes'] ?> min walk</span>
                     <?php endif; ?>
                   </li>
                 <?php endforeach; ?>
@@ -401,7 +412,6 @@ require_once __DIR__ . '/includes/header.php';
           <?php endforeach; ?>
         </section>
       <?php endif; ?>
-      <?php /* TODO: nearby card hidden — `nearby_places` table not present. */ ?>
 
     </div>
 

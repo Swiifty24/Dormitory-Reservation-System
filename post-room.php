@@ -9,21 +9,130 @@ try {
     error_log('post-room database error: ' . $e->getMessage());
 }
 
+$userId = (int)current_user()['id'];
 $errors = [];
 $success = isset($_GET['ok']);
-$values = [
-    'title' => '', 'description' => '', 'price_per_month' => '',
-    'capacity' => '', 'address' => '',
+
+// Values allowed by nearby_places.category.
+$nearbyCategories = [
+    'grocery'     => 'Grocery',
+    'convenience' => 'Convenience store',
+    'pharmacy'    => 'Pharmacy',
+    'laundry'     => 'Laundry',
+    'restaurant'  => 'Restaurant',
+    'school'      => 'School',
+    'transport'   => 'Transport',
+    'other'       => 'Other',
 ];
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+// All amenities for the checkboxes.
+$allAmenities = [];
+if ($pdo) {
+    try {
+        $stmt = $pdo->prepare('SELECT id, code, label, icon FROM amenities ORDER BY id');
+        $stmt->execute();
+        $allAmenities = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        error_log('amenities load failed: ' . $e->getMessage());
+    }
+}
+$allowedAmenityIds = [];
+foreach ($allAmenities as $amenity) {
+    $allowedAmenityIds[(int)$amenity['id']] = true;
+}
+
+// Edit mode: ?edit=ID or a posted room_id. Owners may edit declined or pending listings.
+$editIdRaw = $_GET['edit'] ?? ($_POST['room_id'] ?? 0);
+$editId = filter_var($editIdRaw, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 0;
+$editRoom = null;
+if ($editId && $pdo) {
+    try {
+        $stmt = $pdo->prepare(
+            "SELECT * FROM rooms
+             WHERE id = ? AND owner_id = ? AND listing_status IN ('declined', 'pending')"
+        );
+        $stmt->execute([$editId, $userId]);
+        $editRoom = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+    } catch (Throwable $e) {
+        error_log('edit room load failed: ' . $e->getMessage());
+    }
+}
+$isEdit = $editRoom !== null;
+if ($editId && !$isEdit) {
+    $errors[] = 'That listing is not available for editing.';
+}
+
+// Prefill from the listing being edited.
+$values = [
+    'title'           => (string)($editRoom['title'] ?? ''),
+    'description'     => (string)($editRoom['description'] ?? ''),
+    'price_per_month' => isset($editRoom['price_per_month']) ? (string)$editRoom['price_per_month'] : '',
+    'capacity'        => isset($editRoom['capacity']) ? (string)$editRoom['capacity'] : '',
+    'address'         => (string)($editRoom['address'] ?? ''),
+];
+$otherAmenities = trim((string)($editRoom['other_amenities'] ?? ''));
+$selectedAmenities = [];
+$nearbyRows = [];
+
+if ($isEdit) {
+    try {
+        $stmt = $pdo->prepare('SELECT amenity_id FROM room_amenities WHERE room_id = ?');
+        $stmt->execute([(int)$editRoom['id']]);
+        $selectedAmenities = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+
+        $stmt = $pdo->prepare(
+            'SELECT name, category, walk_minutes FROM nearby_places WHERE room_id = ? ORDER BY id'
+        );
+        $stmt->execute([(int)$editRoom['id']]);
+        $nearbyRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        error_log('edit extras load failed: ' . $e->getMessage());
+    }
+}
+if (!$nearbyRows) {
+    $nearbyRows = [['name' => '', 'category' => 'grocery', 'walk_minutes' => '']];
+}
+
+$canSubmit = !$editId || $isEdit;
+if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $errors[] = 'Invalid request security token. Please try again.';
     } else {
         foreach ($values as $key => $unused) {
-            $values[$key] = trim((string)($_POST[$key] ?? ''));
+            $values[$key] = is_scalar($_POST[$key] ?? '') ? trim((string)$_POST[$key]) : '';
+        }
+        $otherAmenities = is_scalar($_POST['other_amenities'] ?? '')
+            ? trim((string)$_POST['other_amenities']) : '';
+
+        // Amenities: only ids that exist in the amenities table.
+        $selectedAmenities = [];
+        $postedAmenities = $_POST['amenities'] ?? [];
+        $badAmenity = false;
+        if ($postedAmenities !== []) {
+            if (!is_array($postedAmenities)) {
+                $badAmenity = true;
+            } else {
+                foreach ($postedAmenities as $amenityId) {
+                    $amenityId = filter_var($amenityId, FILTER_VALIDATE_INT,
+                        ['options' => ['min_range' => 1]]);
+                    if ($amenityId === false || !isset($allowedAmenityIds[(int)$amenityId])) {
+                        $badAmenity = true;
+                        break;
+                    }
+                    $selectedAmenities[] = (int)$amenityId;
+                }
+            }
+        }
+        if ($badAmenity) {
+            $errors[] = 'Choose only the amenities listed on the form.';
+        }
+        $selectedAmenities = array_values(array_unique($selectedAmenities));
+
+        if (mb_strlen($otherAmenities) > 255) {
+            $errors[] = 'Other amenities must be 255 characters or fewer.';
         }
 
+        // Listing fields.
         if ($values['title'] === '' || strlen($values['title']) > 150) {
             $errors[] = 'Title is required and must be 150 characters or fewer.';
         }
@@ -47,38 +156,95 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors[] = 'Address is required and must be 255 characters or fewer.';
         }
 
-        $photos = $_FILES['photos'] ?? [];
-        $names = $photos['name'] ?? [];
-        if (count($names) > 4) {
-            $errors[] = 'You can upload up to 4 photos.';
+        // Nearby places: at most 8 rows, each with a name, category and walk time.
+        $nearbyRows = [];
+        $nearNames = $_POST['nearby_name'] ?? [];
+        $nearCategories = $_POST['nearby_category'] ?? [];
+        $nearMinutes = $_POST['nearby_minutes'] ?? [];
+        if (!is_array($nearNames)) {
+            $nearNames = [];
         }
-        $uploads = [];
-        if (!$errors) {
-            $finfo = finfo_open(FILEINFO_MIME_TYPE);
-            $allowed = ['image/jpeg' => '.jpg', 'image/png' => '.png'];
-            foreach ($names as $i => $name) {
-                $errorNo = (int)($photos['error'][$i] ?? UPLOAD_ERR_NO_FILE);
-                if ($errorNo === UPLOAD_ERR_NO_FILE) {
-                    continue;
-                }
-                $tmp = (string)($photos['tmp_name'][$i] ?? '');
-                $size = (int)($photos['size'][$i] ?? 0);
-                if ($errorNo !== UPLOAD_ERR_OK || !is_uploaded_file($tmp)) {
-                    $errors[] = 'One of the photos could not be uploaded.';
-                    continue;
-                }
-                if ($size <= 0 || $size > 2 * 1024 * 1024) {
-                    $errors[] = 'Each photo must be under 2 MB.';
-                    continue;
-                }
-                $mime = finfo_file($finfo, $tmp);
-                if (!isset($allowed[$mime])) {
-                    $errors[] = 'Only JPG and PNG photos are allowed.';
-                    continue;
-                }
-                $uploads[] = ['tmp' => $tmp, 'ext' => $allowed[$mime]];
+        if (!is_array($nearCategories)) {
+            $nearCategories = [];
+        }
+        if (!is_array($nearMinutes)) {
+            $nearMinutes = [];
+        }
+        $rowCount = max(count($nearNames), count($nearCategories), count($nearMinutes));
+        if ($rowCount > 8) {
+            $errors[] = 'You can add up to 8 nearby places.';
+            $rowCount = 8;
+        }
+        for ($i = 0; $i < $rowCount; $i++) {
+            $name = is_scalar($nearNames[$i] ?? '') ? trim((string)$nearNames[$i]) : '';
+            $category = is_scalar($nearCategories[$i] ?? '') ? (string)$nearCategories[$i] : '';
+            $minutesRaw = is_scalar($nearMinutes[$i] ?? '') ? trim((string)$nearMinutes[$i]) : '';
+            if ($name === '' && $minutesRaw === '') {
+                continue; // empty row
             }
-            finfo_close($finfo);
+            if ($name === '' || mb_strlen($name) > 80) {
+                $errors[] = 'Each nearby place needs a name of 80 characters or fewer.';
+            }
+            if (!isset($nearbyCategories[$category])) {
+                $errors[] = 'Choose a valid category for each nearby place.';
+                $category = 'other';
+            }
+            $minutes = filter_var($minutesRaw, FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1, 'max_range' => 120]]);
+            if ($minutes === false) {
+                $errors[] = 'Walking minutes must be a number from 1 to 120.';
+            }
+            $nearbyRows[] = [
+                'name'         => $name,
+                'category'     => $category,
+                'walk_minutes' => $minutes === false ? $minutesRaw : (string)$minutes,
+            ];
+        }
+        if (!$nearbyRows) {
+            $nearbyRows = [['name' => '', 'category' => 'grocery', 'walk_minutes' => '']];
+        }
+
+        // Photos are only uploaded when creating a new listing.
+        $uploads = [];
+        if (!$isEdit) {
+            $photos = $_FILES['photos'] ?? [];
+            if (!is_array($photos)) {
+                $photos = [];
+            }
+            $names = $photos['name'] ?? [];
+            if (!is_array($names)) {
+                $names = [];
+            }
+            if (count($names) > 4) {
+                $errors[] = 'You can upload up to 4 photos.';
+            }
+            if (!$errors) {
+                $finfo = finfo_open(FILEINFO_MIME_TYPE);
+                $allowed = ['image/jpeg' => '.jpg', 'image/png' => '.png'];
+                foreach ($names as $i => $name) {
+                    $errorNo = (int)($photos['error'][$i] ?? UPLOAD_ERR_NO_FILE);
+                    if ($errorNo === UPLOAD_ERR_NO_FILE) {
+                        continue;
+                    }
+                    $tmp = (string)($photos['tmp_name'][$i] ?? '');
+                    $size = (int)($photos['size'][$i] ?? 0);
+                    if ($errorNo !== UPLOAD_ERR_OK || !is_uploaded_file($tmp)) {
+                        $errors[] = 'One of the photos could not be uploaded.';
+                        continue;
+                    }
+                    if ($size <= 0 || $size > 2 * 1024 * 1024) {
+                        $errors[] = 'Each photo must be under 2 MB.';
+                        continue;
+                    }
+                    $mime = finfo_file($finfo, $tmp);
+                    if (!isset($allowed[$mime])) {
+                        $errors[] = 'Only JPG and PNG photos are allowed.';
+                        continue;
+                    }
+                    $uploads[] = ['tmp' => $tmp, 'ext' => $allowed[$mime]];
+                }
+                finfo_close($finfo);
+            }
         }
 
         if (!$errors && !$pdo) {
@@ -86,39 +252,87 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if (!$errors) {
-            $ownerId = (int)current_user()['id'];
-            $roomNo = 'U' . bin2hex(random_bytes(4));
             $moved = [];
             try {
                 $pdo->beginTransaction();
-                $stmt = $pdo->prepare(
-                    "INSERT INTO rooms (room_no, owner_id, title, description, price_per_month, capacity, address, listing_status)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')"
-                );
-                $stmt->execute([
-                    $roomNo, $ownerId, $values['title'], $values['description'],
-                    $values['price_per_month'], $values['capacity'], $values['address'],
-                ]);
-                $roomId = (int)$pdo->lastInsertId();
+                $otherValue = $otherAmenities !== '' ? $otherAmenities : null;
 
-                $dir = __DIR__ . '/uploads';
-                if (!is_dir($dir)) {
-                    mkdir($dir, 0755, true);
-                }
-                $photoStmt = $pdo->prepare(
-                    'INSERT INTO room_photos (room_id, file_path, sort_order) VALUES (?, ?, ?)'
-                );
-                foreach ($uploads as $i => $upload) {
-                    $name = bin2hex(random_bytes(16)) . $upload['ext'];
-                    $path = $dir . '/' . $name;
-                    if (!move_uploaded_file($upload['tmp'], $path)) {
-                        throw new RuntimeException('photo move failed');
+                if ($isEdit) {
+                    $roomId = (int)$editRoom['id'];
+                    $lock = $pdo->prepare(
+                        "SELECT id FROM rooms
+                         WHERE id = ? AND owner_id = ? AND listing_status IN ('declined', 'pending')
+                         FOR UPDATE"
+                    );
+                    $lock->execute([$roomId, $userId]);
+                    if (!$lock->fetchColumn()) {
+                        throw new RuntimeException('listing is no longer editable');
                     }
-                    $moved[] = $path;
-                    $photoStmt->execute([$roomId, 'uploads/' . $name, $i + 1]);
+                    $stmt = $pdo->prepare(
+                        "UPDATE rooms
+                         SET title = ?, description = ?, price_per_month = ?, capacity = ?,
+                             address = ?, other_amenities = ?, listing_status = 'pending',
+                             decline_reason = NULL, reviewed_by = NULL, reviewed_at = NULL
+                         WHERE id = ? AND owner_id = ?"
+                    );
+                    $stmt->execute([
+                        $values['title'], $values['description'], $values['price_per_month'],
+                        $values['capacity'], $values['address'], $otherValue, $roomId, $userId,
+                    ]);
+
+                    // Replace the old extras with the submitted ones.
+                    $pdo->prepare('DELETE FROM room_amenities WHERE room_id = ?')->execute([$roomId]);
+                    $pdo->prepare('DELETE FROM nearby_places WHERE room_id = ?')->execute([$roomId]);
+                } else {
+                    $roomNo = 'U' . bin2hex(random_bytes(4));
+                    $stmt = $pdo->prepare(
+                        "INSERT INTO rooms (room_no, owner_id, title, description, price_per_month, capacity, address, other_amenities, listing_status)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')"
+                    );
+                    $stmt->execute([
+                        $roomNo, $userId, $values['title'], $values['description'],
+                        $values['price_per_month'], $values['capacity'], $values['address'], $otherValue,
+                    ]);
+                    $roomId = (int)$pdo->lastInsertId();
+
+                    $dir = __DIR__ . '/uploads';
+                    if (!is_dir($dir)) {
+                        mkdir($dir, 0755, true);
+                    }
+                    $photoStmt = $pdo->prepare(
+                        'INSERT INTO room_photos (room_id, file_path, sort_order) VALUES (?, ?, ?)'
+                    );
+                    foreach ($uploads as $i => $upload) {
+                        $name = bin2hex(random_bytes(16)) . $upload['ext'];
+                        $path = $dir . '/' . $name;
+                        if (!move_uploaded_file($upload['tmp'], $path)) {
+                            throw new RuntimeException('photo move failed');
+                        }
+                        $moved[] = $path;
+                        $photoStmt->execute([$roomId, 'uploads/' . $name, $i + 1]);
+                    }
                 }
+
+                $amenityStmt = $pdo->prepare(
+                    'INSERT INTO room_amenities (room_id, amenity_id) VALUES (?, ?)'
+                );
+                foreach ($selectedAmenities as $amenityId) {
+                    $amenityStmt->execute([$roomId, $amenityId]);
+                }
+                $nearbyStmt = $pdo->prepare(
+                    'INSERT INTO nearby_places (room_id, name, category, walk_minutes) VALUES (?, ?, ?, ?)'
+                );
+                foreach ($nearbyRows as $place) {
+                    if ($place['name'] === '') {
+                        continue; // empty placeholder row
+                    }
+                    $nearbyStmt->execute([
+                        $roomId, $place['name'], $place['category'], (int)$place['walk_minutes'],
+                    ]);
+                }
+
                 $pdo->commit();
-                header('Location: post-room.php?ok=1');
+                header('Location: ' . ($isEdit ? 'my-listings.php?ok=1' : 'post-room.php?ok=1'));
                 exit;
             } catch (Throwable $e) {
                 if ($pdo->inTransaction()) {
@@ -133,8 +347,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 }
-$pageTitle = 'Post a room';
-$pageSubtitle = 'List a room and send it to the admin for review.';
+$pageTitle = $isEdit ? 'Edit listing' : 'Post a room';
+$pageSubtitle = $isEdit
+    ? 'Update your room, then send it back for admin review.'
+    : 'List a room and send it to the admin for review.';
 $activeNav = 'rooms';
 require_once __DIR__ . '/includes/header.php';
 ?>
@@ -147,8 +363,14 @@ require_once __DIR__ . '/includes/header.php';
     <div class="card"><?= h($error) ?></div>
   <?php endforeach; ?>
 
+  <?php if (!$canSubmit): ?>
+    <div class="card"><a class="btn btn-soft" href="my-listings.php">Back to my listings</a></div>
+  <?php else: ?>
   <form class="card" method="post" enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+    <?php if ($isEdit): ?>
+      <input type="hidden" name="room_id" value="<?= (int)$editRoom['id'] ?>">
+    <?php endif; ?>
 
     <label class="field">Title
       <input type="text" name="title" maxlength="150" required value="<?= h($values['title']) ?>">
@@ -165,10 +387,117 @@ require_once __DIR__ . '/includes/header.php';
     <label class="field">Address
       <input type="text" name="address" maxlength="255" required value="<?= h($values['address']) ?>">
     </label>
-    <label class="field">Photos (JPG or PNG, up to 4, 2 MB each)
-      <input type="file" name="photos[]" accept="image/jpeg,image/png" multiple>
+
+    <fieldset class="field amenity-field">
+      <legend>Amenities</legend>
+      <div class="amenity-options">
+        <?php foreach ($allAmenities as $amenity): ?>
+          <label class="amenity-option">
+            <input type="checkbox" name="amenities[]" value="<?= (int)$amenity['id'] ?>"
+              <?= in_array((int)$amenity['id'], $selectedAmenities, true) ? 'checked' : '' ?>>
+            <?= icon((string)$amenity['icon']) ?>
+            <span><?= h((string)$amenity['label']) ?></span>
+          </label>
+        <?php endforeach; ?>
+      </div>
+    </fieldset>
+
+    <label class="field">Other amenities (optional)
+      <input type="text" name="other_amenities" maxlength="255" value="<?= h($otherAmenities) ?>">
     </label>
 
-    <button type="submit" class="btn btn-soft">Submit for review</button>
+    <fieldset class="field nearby-field">
+      <legend>Nearby places (up to 8)</legend>
+      <div class="nearby-rows" data-nearby-rows>
+        <?php foreach (array_slice($nearbyRows, 0, 8) as $place): ?>
+          <div class="nearby-row" data-nearby-row>
+            <label class="field">Name
+              <input type="text" name="nearby_name[]" maxlength="80" value="<?= h((string)($place['name'] ?? '')) ?>">
+            </label>
+            <label class="field">Category
+              <select name="nearby_category[]">
+                <?php foreach ($nearbyCategories as $value => $label): ?>
+                  <option value="<?= h($value) ?>" <?= ($place['category'] ?? '') === $value ? 'selected' : '' ?>><?= h($label) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </label>
+            <label class="field">Walk (min)
+              <input type="number" name="nearby_minutes[]" min="1" max="120" value="<?= h((string)($place['walk_minutes'] ?? '')) ?>">
+            </label>
+            <button type="button" class="btn btn-soft nearby-remove" data-nearby-remove>Remove</button>
+          </div>
+        <?php endforeach; ?>
+      </div>
+      <template id="nearby-row-template">
+        <div class="nearby-row" data-nearby-row>
+          <label class="field">Name
+            <input type="text" name="nearby_name[]" maxlength="80">
+          </label>
+          <label class="field">Category
+            <select name="nearby_category[]">
+              <?php foreach ($nearbyCategories as $value => $label): ?>
+                <option value="<?= h($value) ?>"><?= h($label) ?></option>
+              <?php endforeach; ?>
+            </select>
+          </label>
+          <label class="field">Walk (min)
+            <input type="number" name="nearby_minutes[]" min="1" max="120">
+          </label>
+          <button type="button" class="btn btn-soft nearby-remove" data-nearby-remove>Remove</button>
+        </div>
+      </template>
+      <button type="button" class="btn btn-soft" data-nearby-add>Add nearby place</button>
+    </fieldset>
+
+    <?php if (!$isEdit): ?>
+      <label class="field">Photos (JPG or PNG, up to 4, 2 MB each)
+        <input type="file" name="photos[]" accept="image/jpeg,image/png" multiple>
+      </label>
+    <?php endif; ?>
+
+    <button type="submit" class="btn btn-soft"><?= $isEdit ? 'Save &amp; resubmit' : 'Submit for review' ?></button>
   </form>
+  <?php endif; ?>
+
+<script>
+(function () {
+  'use strict';
+  var rows = document.querySelector('[data-nearby-rows]');
+  var template = document.getElementById('nearby-row-template');
+  var addButton = document.querySelector('[data-nearby-add]');
+  if (!rows || !template || !addButton) return;
+
+  var MAX = 8;
+  function countRows() {
+    return rows.querySelectorAll('[data-nearby-row]').length;
+  }
+  function refresh() {
+    addButton.disabled = countRows() >= MAX;
+  }
+
+  addButton.addEventListener('click', function () {
+    if (countRows() >= MAX) return;
+    rows.appendChild(template.content.cloneNode(true));
+    refresh();
+  });
+
+  rows.addEventListener('click', function (event) {
+    var button = event.target.closest('[data-nearby-remove]');
+    if (!button) return;
+    var row = button.closest('[data-nearby-row]');
+    if (!row) return;
+    if (countRows() > 1) {
+      row.remove();
+    } else {
+      row.querySelectorAll('input').forEach(function (input) { input.value = ''; });
+      var select = row.querySelector('select');
+      if (select) select.selectedIndex = 0;
+    }
+    refresh();
+  });
+
+  refresh();
+})();
+</script>
+
 <?php require_once __DIR__ . '/includes/footer.php'; ?>

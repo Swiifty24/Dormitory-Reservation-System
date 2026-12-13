@@ -1630,9 +1630,40 @@ body[data-page] .card + .card { margin-top: 1rem; }
 .field input:focus,
 .field textarea:focus,
 .field select:focus { outline: 2px solid var(--bg); border-color: var(--primary-dark); }
+
+/* Amenity checkboxes + nearby place rows */
+.amenity-field,
+.nearby-field { border: 0; padding: 0; margin: 0 0 1rem; min-width: 0; }
+.amenity-field legend,
+.nearby-field legend { font-weight: 600; margin-bottom: .5rem; }
+.amenity-filter { flex: 1 1 100%; min-width: 0; }
+.amenity-options { display: flex; flex-wrap: wrap; gap: .5rem .9rem; }
+.amenity-option {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+    cursor: pointer;
+    font-weight: 500;
+}
+.amenity-option input { width: auto; margin: 0; }
+.amenity-option .ic { width: 18px; height: 18px; color: var(--primary-dark); }
+.nearby-rows { display: grid; gap: .75rem; }
+.nearby-row {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) minmax(90px, .8fr) auto;
+    gap: .5rem;
+    align-items: end;
+}
+.nearby-row .field { margin-bottom: 0; }
+.nearby-remove { white-space: nowrap; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
 .actions form { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin: 0; }
 .user-page { max-width: 760px; }
+@media (max-width: 720px) {
+    .nearby-row { grid-template-columns: 1fr 1fr; }
+    .nearby-row .field:first-child { grid-column: 1 / -1; }
+    .nearby-row .nearby-remove { grid-column: 1 / -1; justify-self: start; }
+}
 
 /* =============================================
    PUBLIC PAGES — ROOMS GRID
@@ -2017,6 +2048,60 @@ th, td { padding: .75rem; border-bottom: 1px solid var(--border); }
     white-space: nowrap;
 }
 .room-nearby-walk .ic { width: 16px; height: 16px; }
+
+/* Amenity icons on room cards */
+.room-card-amenities {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem;
+    margin: .5rem 0;
+    padding: 0;
+    list-style: none;
+}
+.room-card-amenity,
+.room-card-amenity-more {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 28px;
+    padding: .15rem .4rem;
+    border-radius: 999px;
+    background: var(--bg);
+    color: var(--primary);
+    font-size: .8rem;
+    font-weight: 700;
+}
+.room-card-amenity .ic { width: 16px; height: 16px; }
+
+/* Admin: pending listing extras */
+.pending-extras {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 1rem;
+    padding: .25rem 0 .5rem;
+}
+.pending-extras h3 {
+    font-size: .8rem;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: var(--text-muted);
+    margin: 0 0 .5rem;
+}
+.pending-nearby { list-style: none; margin: 0; padding: 0; }
+.pending-nearby li {
+    display: flex;
+    justify-content: space-between;
+    gap: .75rem;
+    padding: .25rem 0;
+    border-bottom: 1px dashed var(--border);
+    font-size: .9rem;
+}
+.pending-nearby li:last-child { border-bottom: 0; }
+.pending-nearby li span:last-child { color: var(--text-muted); white-space: nowrap; }
+.pending-empty { color: var(--text-muted); font-size: .9rem; margin: 0; }
+.pending-extras .room-chip { background: var(--pastel); color: var(--accent-ink); }
+.pending-extras .room-chip .ic { color: var(--accent); }
 
 /* ── Sticky pricing card ── */
 .room-pricing {
