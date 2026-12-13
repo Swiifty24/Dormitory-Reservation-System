@@ -75,7 +75,9 @@ $user = current_user();
                 <li><a href="/profile.php#settings"><?= icon('overview') ?>Settings</a></li>
                 <li><a href="/my-reservations.php"><?= icon('reservations') ?>My Reservations</a></li>
                 <li><a href="/my-listings.php"><?= icon('rooms') ?>My Listings</a></li>
-                <li><a href="/post-room.php"><?= icon('approve') ?>Post a Room</a></li>
+                <li class="account-create">
+                  <a href="/post-room.php" class="create-room-btn"><?= icon('rooms') ?>Create a room</a>
+                </li>
                 <?php if ($user['role'] === 'admin'): ?>
                   <li><a href="/admin/overview.php"><?= icon('overview') ?>Admin</a></li>
                 <?php endif; ?>

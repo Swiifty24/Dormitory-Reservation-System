@@ -93,6 +93,31 @@ img { max-width: 100%; height: auto; }
 .btn-sm   { padding: .4rem 1rem; font-size: .85rem; min-height: 40px; }
 .btn-block { width: 100%; text-align: center; padding: .8rem; }
 
+/* "Create a room" call to action */
+.create-room-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .45rem;
+    min-width: 44px;
+    min-height: 44px;
+    padding: .6rem 1.1rem;
+    border: 2px solid transparent;
+    border-radius: 8px;
+    background: var(--primary-dark);
+    color: #fff;
+    font-size: .9rem;
+    font-weight: 600;
+    line-height: 1.2;
+}
+.create-room-btn:hover { background: #9c1249; }
+.create-room-btn:focus-visible {
+    outline: 3px solid var(--primary);
+    outline-offset: 3px;
+}
+.create-room-row { display: flex; justify-content: flex-end; }
+.listings-create-row { margin-bottom: 1rem; }
+
 
 /* =============================================
    BADGES
@@ -1466,6 +1491,13 @@ body[data-page] .card + .card { margin-top: 1rem; }
 .page-title-band h1 { font-size: clamp(1.5rem, 3vw, 2rem); color: var(--primary); }
 .page-title-band p  { color: var(--text-muted); margin-top: .35rem; }
 
+/* Profile page: center its title band and keep the subtext readable. */
+body[data-page="account"] .page-title-band .container { text-align: center; }
+body[data-page="account"] .page-title-band p {
+    max-width: 60ch;
+    margin: .35rem auto 0;
+}
+
 /* =============================================
    PUBLIC PAGES — ACCOUNT MENU
    ============================================= */
@@ -1527,6 +1559,16 @@ body[data-page] .card + .card { margin-top: 1rem; }
     color: #fff;
 }
 .account-dropdown .account-book a:hover { background: var(--primary-dark); }
+.account-dropdown .account-create a {
+    justify-content: center;
+    min-height: 44px;
+    margin: .25rem .25rem .5rem;
+    padding: .6rem 1rem;
+    background: var(--primary-dark);
+    color: #fff;
+    font-weight: 600;
+}
+.account-dropdown .account-create a:hover { background: #9c1249; }
 .account-dropdown a,
 .account-dropdown button {
     display: flex;

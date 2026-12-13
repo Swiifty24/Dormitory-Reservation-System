@@ -39,6 +39,10 @@ $activeNav = 'rooms';
 require_once __DIR__ . '/includes/header.php';
 ?>
 
+  <div class="create-room-row listings-create-row">
+    <a href="/post-room.php" class="create-room-btn"><?= icon('rooms') ?>Create a room</a>
+  </div>
+
   <?php if ($success): ?>
     <div class="card"><?= icon('pending') ?> Your listing was resubmitted for admin review.</div>
   <?php endif; ?>

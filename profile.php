@@ -153,6 +153,10 @@ require_once __DIR__ . '/includes/header.php';
 ?>
 
 <section class="container profile-page">
+  <div class="create-room-row">
+    <a href="/post-room.php" class="create-room-btn"><?= icon('rooms') ?>Create a room</a>
+  </div>
+
   <?php if ($flash !== ''): ?>
     <div class="form-message ok"><?= e($flash) ?></div>
   <?php endif; ?>
@@ -226,7 +230,6 @@ require_once __DIR__ . '/includes/header.php';
       <h2>Your account</h2>
       <a href="/my-reservations.php"><?= icon('reservations') ?>My Reservations</a>
       <a href="/my-listings.php"><?= icon('rooms') ?>My Listings</a>
-      <a href="/post-room.php"><?= icon('approve') ?>Post a Room</a>
       <?php if ($user['role'] === 'admin'): ?>
         <a href="/admin/overview.php"><?= icon('overview') ?>Admin</a>
       <?php endif; ?>
