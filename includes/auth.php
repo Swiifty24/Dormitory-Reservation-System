@@ -41,7 +41,7 @@ function require_login(): void {
 function require_role(string $role): void {
     $user = current_user();
     if (!$user) {
-        header('Location: ' . ($role === 'admin' ? '/adminlogin.php' : '/login.php'));
+        header('Location: ' . ($role === 'admin' ? '/admin/login.php' : '/login.php'));
         exit;
     }
     if ($user['role'] !== $role) {

@@ -3,26 +3,29 @@ $title = 'Admin — Overview';
 $active = 'overview';
 require_once __DIR__ . '/../includes/admin_header.php';
 
-$pdo = null;
+$counts = [
+    'pending_rooms'  => 0,
+    'approved_rooms' => 0,
+    'users'          => 0,
+    'active_bookings' => 0,
+];
 $dbError = null;
-try {
-    require_once __DIR__ . '/../db.php';
-} catch (Throwable $e) {
-    error_log('Admin overview database error: ' . $e->getMessage());
-    $dbError = 'Database is unavailable. Make sure the MariaDB VM is running.';
-}
 
-$counts = ['pending' => 0, 'approved' => 0, 'rooms' => 0, 'available' => 0];
-if ($pdo) {
+if (isset($pdo) && $pdo instanceof PDO) {
     try {
-        $counts['pending']   = (int)$pdo->query("SELECT COUNT(*) FROM reservations WHERE status = 'pending'")->fetchColumn();
-        $counts['approved']  = (int)$pdo->query("SELECT COUNT(*) FROM reservations WHERE status = 'approved'")->fetchColumn();
-        $counts['rooms']     = (int)$pdo->query('SELECT COUNT(*) FROM rooms')->fetchColumn();
-        $counts['available'] = (int)$pdo->query("SELECT COUNT(*) FROM rooms WHERE status = 'available'")->fetchColumn();
+        $counts['pending_rooms']  = (int)$pdo->query("SELECT COUNT(*) FROM rooms WHERE listing_status = 'pending'")->fetchColumn();
+        $counts['approved_rooms'] = (int)$pdo->query("SELECT COUNT(*) FROM rooms WHERE listing_status = 'approved'")->fetchColumn();
+        $counts['users']          = (int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn();
+        $counts['active_bookings'] = (int)$pdo->query(
+            "SELECT COUNT(*) FROM reservations
+             WHERE status IN ('approved', 'checked_in') AND check_out >= CURDATE()"
+        )->fetchColumn();
     } catch (Throwable $e) {
         error_log('Admin overview count error: ' . $e->getMessage());
         $dbError = 'Could not load the dashboard numbers.';
     }
+} else {
+    $dbError = 'Database is unavailable. Make sure the MariaDB VM is running.';
 }
 ?>
 <h1><?= icon('overview', 'ic-lg') ?> <span>Overview</span></h1>
@@ -33,29 +36,30 @@ if ($pdo) {
   <div class="stats">
     <div class="stat">
       <?= icon('pending') ?>
-      <span>Pending reservations</span>
-      <b><?= $counts['pending'] ?></b>
+      <span>Pending rooms</span>
+      <b><?= $counts['pending_rooms'] ?></b>
     </div>
     <div class="stat">
       <?= icon('approve') ?>
-      <span>Approved reservations</span>
-      <b><?= $counts['approved'] ?></b>
+      <span>Approved rooms</span>
+      <b><?= $counts['approved_rooms'] ?></b>
     </div>
     <div class="stat">
-      <?= icon('rooms') ?>
-      <span>Rooms</span>
-      <b><?= $counts['rooms'] ?></b>
+      <?= icon('users') ?>
+      <span>Users</span>
+      <b><?= $counts['users'] ?></b>
     </div>
     <div class="stat">
-      <?= icon('capacity') ?>
-      <span>Available rooms</span>
-      <b><?= $counts['available'] ?></b>
+      <?= icon('reservations') ?>
+      <span>Active bookings</span>
+      <b><?= $counts['active_bookings'] ?></b>
     </div>
   </div>
   <div class="card">
-    <p>Review new requests or check how full each room is.</p>
-    <p>
-      <a class="btn" href="/admin/pending.php"><?= icon('pending') ?><span>Review pending</span></a>
+    <p>Review newly submitted rooms or look through every listing.</p>
+    <p class="actions">
+      <a class="btn" href="/admin/pending.php"><?= icon('pending') ?><span>Review pending rooms</span></a>
+      <a class="btn btn-soft" href="/admin/rooms.php"><?= icon('rooms') ?><span>All rooms</span></a>
       <a class="btn btn-soft" href="/admin/capacity.php"><?= icon('capacity') ?><span>View capacity</span></a>
     </p>
   </div>
