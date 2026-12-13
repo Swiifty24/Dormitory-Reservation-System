@@ -2,26 +2,22 @@
 $pageTitle = "Emvy Dorm — Find your place, Book your space";
 $activeNav = 'home';
 
-// Use the shared PDO connection from db.php so the home page follows the
-// same host/database settings as the rest of the app.
-$rooms = [
-    ['room' => '101', 'capacity' => 2, 'status' => 'Available'],
-    ['room' => '102', 'capacity' => 2, 'status' => 'Available'],
-    ['room' => '201', 'capacity' => 4, 'status' => 'Available'],
-];
+$approvedRoomsCount = 0;
+$registeredUsersCount = 0;
 
 try {
     require_once __DIR__ . '/db.php';
-    $rows = $pdo->query("SELECT room_no, capacity, status FROM rooms ORDER BY room_no")->fetchAll(PDO::FETCH_ASSOC);
-    if ($rows) {
-        $rooms = [];
-        foreach ($rows as $r) {
-            $rooms[] = ['room' => $r['room_no'], 'capacity' => (int)$r['capacity'], 'status' => ucfirst($r['status'])];
-        }
+    if (isset($pdo) && $pdo instanceof PDO) {
+        $roomStmt = $pdo->prepare('SELECT COUNT(*) FROM rooms WHERE listing_status = ?');
+        $roomStmt->execute(['approved']);
+        $approvedRoomsCount = (int)$roomStmt->fetchColumn();
+
+        $userStmt = $pdo->prepare('SELECT COUNT(*) FROM users');
+        $userStmt->execute();
+        $registeredUsersCount = (int)$userStmt->fetchColumn();
     }
 } catch (Throwable $e) {
-    error_log('Home page room list failed: ' . $e->getMessage());
-    // Keep the fallback rooms above so the home page still loads.
+    error_log('Home page counts failed: ' . $e->getMessage());
 }
 ?>
 <?php require_once __DIR__ . '/includes/header.php'; ?>
@@ -75,31 +71,129 @@ try {
         </div>
     </section>
 
+    <!-- ===================== HOW IT WORKS: GUESTS ===================== -->
+    <section class="section">
+        <div class="container">
+            <h2 class="section-title">How it works for <span class="text-accent">guests</span></h2>
+            <p class="section-subtitle">Find an approved room and reserve your bed in three simple steps.</p>
+            <div class="steps-grid">
+                <article class="card step-card">
+                    <span class="step-num">Step 1</span>
+                    <h3>Browse approved rooms</h3>
+                    <p>Explore listings that have already passed admin review, complete with monthly rates, bed capacity, photos, amenities, and nearby places.</p>
+                </article>
+                <article class="card step-card">
+                    <span class="step-num">Step 2</span>
+                    <h3>Check dates and map location</h3>
+                    <p>Open any room to inspect its pinned map location and verify how many beds are open for your check-in and check-out dates.</p>
+                </article>
+                <article class="card step-card">
+                    <span class="step-num">Step 3</span>
+                    <h3>Book in the modal</h3>
+                    <p>Reserve your beds in three quick steps right from the room page, then track or cancel upcoming stays anytime in My bookings.</p>
+                </article>
+            </div>
+        </div>
+    </section>
+
+    <!-- ===================== HOW IT WORKS: ROOM OWNERS ===================== -->
+    <section class="section section-alt">
+        <div class="container">
+            <h2 class="section-title">How it works for <span class="text-accent">room owners</span></h2>
+            <p class="section-subtitle">Share your dormitory space and manage listings in one place.</p>
+            <div class="steps-grid">
+                <article class="card step-card">
+                    <span class="step-num">Step 1</span>
+                    <h3>Post your room</h3>
+                    <p>Fill out the Create a room form with your title, monthly price, bed capacity, address, map pin, amenities, nearby places, and photos.</p>
+                </article>
+                <article class="card step-card">
+                    <span class="step-num">Step 2</span>
+                    <h3>Get reviewed</h3>
+                    <p>An admin checks every new or updated listing before it goes live, and any feedback is visible right inside My listings.</p>
+                </article>
+                <article class="card step-card">
+                    <span class="step-num">Step 3</span>
+                    <h3>Receive bookings</h3>
+                    <p>Once approved, guests can reserve available beds in your room and you can keep track of stays on your listings and bookings pages.</p>
+                </article>
+            </div>
+        </div>
+    </section>
+
     <!-- ===================== FEATURES ===================== -->
     <section id="features" class="features section">
         <div class="container">
-            <h2 class="section-title"><span data-i18n="features.title">Why choose </span><span class="text-accent">Emvy Dorm?</span></h2>
-            <p class="section-subtitle" data-i18n="features.subtitle">Everything you need for a comfortable student life.</p>
+            <h2 class="section-title">What you can do on <span class="text-accent">Emvy Dorm</span></h2>
+            <p class="section-subtitle">Practical tools built for finding and listing student rooms.</p>
             <div class="features-grid">
-                <div class="feature-card feature-span-2 card-featured-pink">
-                    <span class="feature-tag">01 · Security</span>
-                    <h3 data-i18n="features.secure.title">Secure &amp; Safe</h3>
-                    <p data-i18n="features.secure.desc">24-hour security and CCTV monitoring throughout the building.</p>
+                <article class="feature-card card-featured-pink">
+                    <span class="feature-icon"><?= icon('rooms') ?></span>
+                    <h3>Browse approved rooms</h3>
+                    <p>Every listing in the room directory has been approved by an admin before becoming visible. You can compare prices, bed capacities, and photo galleries side by side.</p>
+                </article>
+                <article class="feature-card card-white">
+                    <span class="feature-icon"><?= icon('pin') ?></span>
+                    <h3>Map location pins</h3>
+                    <p>Room owners place a pin on an interactive map inside the Philippines when posting a room. Each listing page displays a read-only map, the street address, and a link to OpenStreetMap.</p>
+                </article>
+                <article class="feature-card card-white">
+                    <span class="feature-icon"><?= icon('wifi') ?></span>
+                    <h3>Amenities &amp; nearby places</h3>
+                    <p>Listings clearly show checked amenities along with any custom extras provided by the owner. You can also see nearby schools, stores, and transit stops with walking times.</p>
+                </article>
+                <article class="feature-card card-white">
+                    <span class="feature-icon"><?= icon('reservations') ?></span>
+                    <h3>Modal booking flow</h3>
+                    <p>Reserve beds directly from any room page using the three-step booking modal. Availability updates against existing approved bookings and shows an estimated total before confirmation.</p>
+                </article>
+                <article class="feature-card card-white">
+                    <span class="feature-icon"><?= icon('checkin') ?></span>
+                    <h3>My bookings</h3>
+                    <p>View all of your upcoming and past reservations from one clean list in your account menu. If your plans change before check-in, you can cancel an eligible booking right away.</p>
+                </article>
+                <article class="feature-card card-featured-pink">
+                    <span class="feature-icon"><?= icon('pending') ?></span>
+                    <h3>My listings &amp; edits</h3>
+                    <p>Owners can post rooms, update details or photos, and check whether each listing is pending, approved, or declined. Declined listings show the admin's reason so you can edit and resubmit.</p>
+                </article>
+            </div>
+        </div>
+    </section>
+
+    <!-- ===================== WHY ROOMS ARE REVIEWED & LIVE COUNTS ===================== -->
+    <section class="section section-alt">
+        <div class="container">
+            <div class="home-review-grid">
+                <div class="card home-review-card">
+                    <h2>Why rooms are reviewed</h2>
+                    <p>Every new room submission goes through an admin check before guests can browse or book it. Admins verify the room photos, pricing, capacity, address, amenities, nearby places, and map location—and if anything needs fixing, they send back a clear reason so the owner can update and resubmit.</p>
                 </div>
-                <div class="feature-card card-white">
-                    <span class="feature-tag">02 · Wi-Fi</span>
-                    <h3 data-i18n="features.wifi.title">Free Wi-Fi</h3>
-                    <p data-i18n="features.wifi.desc">High-speed internet included in every room at no extra cost.</p>
+                <div class="home-counts">
+                    <div class="card home-count-card">
+                        <span class="home-count-icon"><?= icon('approve', 'ic-lg') ?></span>
+                        <strong><?= $approvedRoomsCount ?></strong>
+                        <span>Approved rooms</span>
+                    </div>
+                    <div class="card home-count-card">
+                        <span class="home-count-icon"><?= icon('users', 'ic-lg') ?></span>
+                        <strong><?= $registeredUsersCount ?></strong>
+                        <span>Registered users</span>
+                    </div>
                 </div>
-                <div class="feature-card card-white">
-                    <span class="feature-tag">03 · Cleaning</span>
-                    <h3 data-i18n="features.housekeeping.title">Housekeeping</h3>
-                    <p data-i18n="features.housekeeping.desc">Regular cleaning and maintenance to keep your room spotless.</p>
-                </div>
-                <div class="feature-card feature-span-2 card-white">
-                    <span class="feature-tag">04 · Booking</span>
-                    <h3 data-i18n="features.booking.title">Easy Booking</h3>
-                    <p data-i18n="features.booking.desc">Reserve your room online in minutes with instant confirmation.</p>
+            </div>
+        </div>
+    </section>
+
+    <!-- ===================== FINAL CALL TO ACTION ===================== -->
+    <section class="section">
+        <div class="container">
+            <div class="card home-cta">
+                <h2>Ready to get started?</h2>
+                <p>Explore approved rooms near you or submit your own room for admin review.</p>
+                <div class="home-cta-actions">
+                    <a href="/rooms.php" class="btn btn-primary"><?= icon('rooms') ?><span>Browse rooms</span></a>
+                    <a href="/post-room.php" class="btn btn-outline"><?= icon('pending') ?><span>Create a room</span></a>
                 </div>
             </div>
         </div>

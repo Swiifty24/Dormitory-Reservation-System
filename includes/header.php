@@ -33,7 +33,7 @@ $user = current_user();
         <ul class="nav-links" id="navLinks">
             <li><a href="/index.php"   class="nav-link <?= $activeNav === 'home' ? 'active' : '' ?>" data-i18n="nav.home">Home</a></li>
             <li><a href="/rooms.php"   class="nav-link <?= $activeNav === 'rooms' ? 'active' : '' ?>" data-i18n="nav.rooms">Rooms</a></li>
-            <li><a href="/contact.php" class="nav-link <?= $activeNav === 'contact' ? 'active' : '' ?>" data-i18n="nav.contact">Contact</a></li>
+            <li><a href="/faq.php"     class="nav-link <?= $activeNav === 'faq' ? 'active' : '' ?>" data-i18n="nav.faq">FAQ</a></li>
             <?php if (!$user): ?>
               <li><a href="/login.php" class="nav-link">Login</a></li>
             <?php endif; ?>

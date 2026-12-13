@@ -9,7 +9,7 @@
                 <a href="/index.php"   data-i18n="nav.home">Home</a>
                 <a href="/rooms.php"   data-i18n="nav.rooms">Rooms</a>
                 <a href="/reserve.php" data-i18n="nav.reserve">Reserve</a>
-                <a href="/contact.php" data-i18n="nav.contact">Contact</a>
+                <a href="/faq.php"     data-i18n="nav.faq">FAQ</a>
             </nav>
         </div>
     </footer>
@@ -21,7 +21,7 @@
                 'nav.home':    'Home',
                 'nav.rooms':   'Rooms',
                 'nav.reserve': 'Reserve',
-                'nav.contact': 'Contact',
+                'nav.faq':     'FAQ',
                 'nav.bookNow': 'Book Now',
 
                 'search.placeholder': 'Search rooms or places…',
@@ -92,7 +92,7 @@
                 'nav.home':    'Tahanan',
                 'nav.rooms':   'Mga Silid',
                 'nav.reserve': 'Magreserba',
-                'nav.contact': 'Makipag-ugnayan',
+                'nav.faq':     'FAQ',
                 'nav.bookNow': 'Mag-book Na',
 
                 'search.placeholder': 'Maghanap ng mga silid o lugar…',
@@ -163,7 +163,7 @@
                 'nav.home':    'Casa',
                 'nav.rooms':   'Mga Cuarto',
                 'nav.reserve': 'Reservar',
-                'nav.contact': 'Contacto',
+                'nav.faq':     'FAQ',
                 'nav.bookNow': 'Reservar Ya',
 
                 'search.placeholder': 'Busca un cuarto o lugar…',
