@@ -97,6 +97,10 @@ ALTER TABLE activity_log
   ADD INDEX IF NOT EXISTS idx_activity_created_at (created_at),
   ADD INDEX IF NOT EXISTS idx_activity_actor_id (actor_id);
 
+UPDATE activity_log
+SET actor_id = admin_id, actor_role = 'admin'
+WHERE actor_id IS NULL AND admin_id IS NOT NULL;
+
 -- ── amenities + nearby places ──
 CREATE TABLE IF NOT EXISTS amenities (
   id    INT AUTO_INCREMENT PRIMARY KEY,
@@ -140,6 +144,9 @@ CREATE TABLE IF NOT EXISTS nearby_places (
   walk_minutes SMALLINT NOT NULL DEFAULT 0,
   FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE
 );
+
+-- ── open-ended stays: check_out nullable (NULL = open-ended, check_in = move-in date) ──
+ALTER TABLE reservations MODIFY check_out DATE NULL;
 
 -- ── login attempts (rate limit) ──
 CREATE TABLE IF NOT EXISTS login_attempts (

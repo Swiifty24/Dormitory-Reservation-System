@@ -35,5 +35,5 @@ if (ini_get('session.use_cookies')) {
     );
 }
 session_destroy();
-header('Location: ' . ($wasAdmin ? '/adminlogin.php' : '/index.php'));
+header('Location: ' . ($wasAdmin ? '/admin/login.php' : '/index.php'));
 exit;

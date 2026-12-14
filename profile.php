@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/includes/activity.php';
 require_login();
 
 function e($value): string
@@ -17,7 +18,12 @@ try {
 
 $flash = $_SESSION['profile_flash'] ?? '';
 unset($_SESSION['profile_flash']);
-$errors = [];
+$errors = [];        // form-level errors (shown at the top)
+$fieldErrors = [];   // field name => message (shown next to the field)
+$activeTab = 'profile';
+$formName = '';
+$formEmail = '';
+$formPhone = '';
 
 // SELECT * keeps this page working with both versions of the users table:
 // the original schema and migrate-admin.sql (which adds full_name and phone).
@@ -45,32 +51,49 @@ if ($pdo) {
     }
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+// Form values normally come from the saved profile; a failed POST keeps
+// what the user typed (passwords are never refilled).
+$formName = $profile['full_name'];
+$formEmail = $profile['email'];
+$formPhone = $profile['phone'];
+
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $errors[] = 'Invalid request security token. Please try again.';
     } elseif (!$pdo || $profile['email'] === '') {
         $errors[] = 'Account settings are temporarily unavailable. Please try again later.';
     } elseif (($_POST['form'] ?? '') === 'profile') {
+        $activeTab = 'profile';
         $name = trim((string)($_POST['full_name'] ?? ''));
         $email = strtolower(trim((string)($_POST['email'] ?? '')));
         $phone = trim((string)($_POST['phone'] ?? ''));
+        $formName = $name;
+        $formEmail = $email;
+        $formPhone = $phone;
 
         // Server-side rules; the form hints are only a convenience.
         if ($profile['has_full_name'] && (strlen($name) < 2 || strlen($name) > 100)) {
-            $errors[] = 'Full name must be between 2 and 100 characters.';
+            $fieldErrors['full_name'] = 'Full name must be between 2 and 100 characters.';
         }
         if (strlen($email) === 0 || strlen($email) > 100
             || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
-            $errors[] = 'Enter a valid email address.';
+            $fieldErrors['email'] = 'Enter a valid email address.';
         } elseif (in_array($email, ['admin@dorm.local', 'test@dorm.local'], true)) {
-            $errors[] = 'That email address cannot be used.';
+            $fieldErrors['email'] = 'That email address cannot be used.';
         }
         if ($profile['has_phone'] && $phone !== ''
             && !preg_match('/^[0-9+() .-]{1,20}$/', $phone)) {
-            $errors[] = 'Phone number may only contain digits, spaces and +() . - (max 20).';
+            $fieldErrors['phone'] = 'Phone number may only contain digits, spaces and +() . - (max 20).';
         }
 
-        if (!$errors) {
+        // Changing the email address requires the current password.
+        $emailChanged = $email !== strtolower($profile['email']);
+        $postedCurrent = (string)($_POST['current_password'] ?? '');
+        if ($emailChanged && !password_verify($postedCurrent, $profile['password_hash'])) {
+            $fieldErrors['current_password'] = 'Enter your current password to change your email address.';
+        }
+
+        if (!$errors && !$fieldErrors) {
             // Keys come from this fixed list, never from user input.
             $updates = ['email' => $email];
             if ($profile['has_full_name']) {
@@ -90,15 +113,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             try {
                 $update = $pdo->prepare('UPDATE users SET ' . implode(', ', $set) . ' WHERE id = ?');
                 $update->execute($params);
+                log_activity(
+                    $pdo,
+                    $userId,
+                    'user',
+                    'profile_updated',
+                    'user',
+                    $userId,
+                    $emailChanged ? 'Email address changed' : 'Profile details updated'
+                );
                 $_SESSION['profile_flash'] = 'Profile updated.';
-                header('Location: /profile.php');
+                header('Location: /profile.php#profile');
                 exit;
             } catch (PDOException $dbError) {
                 $duplicate = (string)$dbError->getCode() === '23000';
-                $errors[] = $duplicate
-                    ? 'An account with that email already exists.'
-                    : 'Could not save your profile. Please try again later.';
-                if (!$duplicate) {
+                if ($duplicate) {
+                    $fieldErrors['email'] = 'An account with that email already exists.';
+                } else {
+                    $errors[] = 'Could not save your profile. Please try again later.';
                     error_log('Profile update failed: ' . $dbError->getMessage());
                 }
             } catch (Throwable $dbError) {
@@ -107,34 +139,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     } elseif (($_POST['form'] ?? '') === 'password') {
+        $activeTab = 'password';
         $current = (string)($_POST['current_password'] ?? '');
         $new = (string)($_POST['new_password'] ?? '');
         $confirm = (string)($_POST['confirm_password'] ?? '');
 
         if (!password_verify($current, $profile['password_hash'])) {
-            $errors[] = 'Your current password is incorrect.';
+            $fieldErrors['current_password'] = 'Your current password is incorrect.';
         }
         if (strlen($new) < 8 || strlen($new) > 128) {
-            $errors[] = 'New password must be between 8 and 128 characters.';
+            $fieldErrors['new_password'] = 'New password must be between 8 and 128 characters.';
         }
         if (!preg_match('/[a-z]/', $new) || !preg_match('/[A-Z]/', $new)
             || !preg_match('/[0-9]/', $new)) {
-            $errors[] = 'New password needs an uppercase letter, a lowercase letter and a number.';
+            $fieldErrors['new_password'] = 'New password needs an uppercase letter, a lowercase letter and a number.';
         }
         if ($new !== $confirm) {
-            $errors[] = 'Passwords do not match.';
+            $fieldErrors['confirm_password'] = 'Passwords do not match.';
         }
         if ($new !== '' && password_verify($new, $profile['password_hash'])) {
-            $errors[] = 'Choose a password you have not used before.';
+            $fieldErrors['new_password'] = 'Choose a password you have not used before.';
         }
 
-        if (!$errors) {
+        if (!$errors && !$fieldErrors) {
             try {
                 $update = $pdo->prepare('UPDATE users SET password_hash = ? WHERE id = ?');
                 $update->execute([password_hash($new, PASSWORD_DEFAULT), $userId]);
                 session_regenerate_id(true);
+                log_activity($pdo, $userId, 'user', 'password_changed', 'user', $userId, null);
                 $_SESSION['profile_flash'] = 'Password changed.';
-                header('Location: /profile.php');
+                header('Location: /profile.php#password');
                 exit;
             } catch (Throwable $dbError) {
                 error_log('Password change failed: ' . $dbError->getMessage());
@@ -146,22 +180,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$pageTitle = 'My Profile';
-$pageSubtitle = 'Manage your account details and password.';
+$pageTitle = 'Profile & settings';
+$pageSubtitle = 'Update your details and keep your password secure.';
 $activeNav = 'account';
+$hidePageTitleBand = true;
 require_once __DIR__ . '/includes/header.php';
 ?>
 
-<section class="container profile-page">
-  <div class="create-room-row">
-    <a href="/post-room.php" class="create-room-btn"><?= icon('rooms') ?>Create a room</a>
+<section class="account-wrap profile-page">
+  <div class="account-title">
+    <h1><?= h($pageTitle) ?></h1>
+    <?php if ($pageSubtitle !== ''): ?><p><?= h($pageSubtitle) ?></p><?php endif; ?>
   </div>
-
+  <?php require_once __DIR__ . '/includes/account_nav.php'; ?>
   <?php if ($flash !== ''): ?>
-    <div class="form-message ok"><?= e($flash) ?></div>
+    <div class="form-message ok" role="status"><?= icon('approve') ?> <?= e($flash) ?></div>
   <?php endif; ?>
   <?php foreach ($errors as $error): ?>
-    <div class="form-message err"><?= e($error) ?></div>
+    <div class="form-message err" role="alert"><?= e($error) ?></div>
   <?php endforeach; ?>
 
   <div class="card profile-summary">
@@ -178,64 +214,121 @@ require_once __DIR__ . '/includes/header.php';
     </div>
   </div>
 
-  <div class="profile-grid">
-    <div class="card" id="settings">
-      <h2>Account settings</h2>
 
-      <h3>Edit profile</h3>
-      <form method="post">
-        <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
-        <input type="hidden" name="form" value="profile">
-        <?php if ($profile['has_full_name']): ?>
-          <label class="field">Full name
-            <input type="text" name="full_name" maxlength="100" autocomplete="name"
-                   value="<?= e($profile['full_name']) ?>" required>
-          </label>
-        <?php endif; ?>
-        <label class="field">Email address
-          <input type="email" name="email" maxlength="100" autocomplete="email"
-                 value="<?= e($profile['email']) ?>" required>
-        </label>
-        <?php if ($profile['has_phone']): ?>
-          <label class="field">Phone number (optional)
-            <input type="tel" name="phone" maxlength="20" autocomplete="tel"
-                   value="<?= e($profile['phone']) ?>">
-          </label>
-        <?php endif; ?>
-        <button type="submit" class="btn btn-soft">Save changes</button>
-      </form>
 
-      <hr class="profile-divider">
-
-      <h3>Change password</h3>
-      <form method="post">
-        <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
-        <input type="hidden" name="form" value="password">
-        <label class="field">Current password
-          <input type="password" name="current_password" autocomplete="current-password" required>
-        </label>
-        <label class="field">New password
-          <input type="password" name="new_password" minlength="8" maxlength="128"
-                 autocomplete="new-password" required>
-        </label>
-        <label class="field">Confirm new password
-          <input type="password" name="confirm_password" minlength="8" maxlength="128"
-                 autocomplete="new-password" required>
-        </label>
-        <button type="submit" class="btn btn-soft">Change password</button>
-      </form>
+  <div class="room-tabs profile-tabs" data-tabs data-default-tab="<?= e($activeTab) ?>" data-hash-alias="settings:profile">
+    <div class="room-tablist" role="tablist" aria-label="Profile and settings">
+      <button type="button" class="room-tab" role="tab" id="tab-profile"
+              aria-controls="panel-profile" aria-selected="<?= $activeTab === 'profile' ? 'true' : 'false' ?>"
+              tabindex="<?= $activeTab === 'profile' ? '0' : '-1' ?>"
+              data-tab="profile"><?= icon('users') ?><span>Profile</span></button>
+      <button type="button" class="room-tab" role="tab" id="tab-password"
+              aria-controls="panel-password" aria-selected="<?= $activeTab === 'password' ? 'true' : 'false' ?>"
+              tabindex="<?= $activeTab === 'password' ? '0' : '-1' ?>"
+              data-tab="password"><?= icon('lock') ?><span>Password &amp; security</span></button>
     </div>
 
-    <aside class="card profile-links">
-      <h2>Your account</h2>
-      <a href="/my-reservations.php"><?= icon('reservations') ?>My Reservations</a>
-      <a href="/my-listings.php"><?= icon('rooms') ?>My Listings</a>
-      <?php if ($user['role'] === 'admin'): ?>
-        <a href="/admin/overview.php"><?= icon('overview') ?>Admin</a>
-      <?php endif; ?>
-      <p class="profile-note">Need a new booking? <a href="/reserve.php">Reserve a room</a>.</p>
-    </aside>
+    <section class="room-tabpanel" role="tabpanel" id="panel-profile"
+             aria-labelledby="tab-profile" data-tabpanel="profile" tabindex="0">
+      <div class="card profile-card">
+        <h2>Profile</h2>
+        <form method="post" class="profile-form">
+          <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+          <input type="hidden" name="form" value="profile">
+          <?php if ($profile['has_full_name']): ?>
+            <div class="field">
+              <label for="profile-full-name">Full name</label>
+              <input type="text" id="profile-full-name" name="full_name" maxlength="100" autocomplete="name"
+                     value="<?= e($formName) ?>" required<?= !empty($fieldErrors['full_name']) ? ' aria-invalid="true" aria-describedby="err-full-name"' : '' ?>>
+              <?php if (!empty($fieldErrors['full_name'])): ?>
+                <p class="field-error" id="err-full-name" role="alert"><?= e($fieldErrors['full_name']) ?></p>
+              <?php endif; ?>
+            </div>
+          <?php endif; ?>
+          <div class="field">
+            <label for="profile-email">Email address</label>
+            <input type="email" id="profile-email" name="email" maxlength="100" autocomplete="email"
+                   value="<?= e($formEmail) ?>" required<?= !empty($fieldErrors['email']) ? ' aria-invalid="true" aria-describedby="err-email"' : '' ?>>
+            <?php if (!empty($fieldErrors['email'])): ?>
+              <p class="field-error" id="err-email" role="alert"><?= e($fieldErrors['email']) ?></p>
+            <?php endif; ?>
+          </div>
+          <?php if ($profile['has_phone']): ?>
+            <div class="field">
+              <label for="profile-phone">Phone number (optional)</label>
+              <input type="tel" id="profile-phone" name="phone" maxlength="20" autocomplete="tel"
+                     value="<?= e($formPhone) ?>"<?= !empty($fieldErrors['phone']) ? ' aria-invalid="true" aria-describedby="err-phone"' : '' ?>>
+              <?php if (!empty($fieldErrors['phone'])): ?>
+                <p class="field-error" id="err-phone" role="alert"><?= e($fieldErrors['phone']) ?></p>
+              <?php endif; ?>
+            </div>
+          <?php endif; ?>
+          <div class="field">
+            <label for="profile-current-password">Current password</label>
+            <div class="pw-field">
+              <input type="password" id="profile-current-password" name="current_password" autocomplete="current-password"
+                    <?= !empty($fieldErrors['current_password']) && $activeTab === 'profile' ? ' aria-invalid="true" aria-describedby="err-profile-current-password"' : '' ?>>
+              <button type="button" class="pw-toggle" data-pw-toggle="profile-current-password" aria-pressed="false" aria-controls="profile-current-password">Show password</button>
+            </div>
+            <p class="field-hint">Required only when you change your email address.</p>
+            <?php if (!empty($fieldErrors['current_password']) && $activeTab === 'profile'): ?>
+              <p class="field-error" id="err-profile-current-password" role="alert"><?= e($fieldErrors['current_password']) ?></p>
+            <?php endif; ?>
+          </div>
+          <button type="submit" class="btn btn-primary profile-save">Save changes</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="room-tabpanel" role="tabpanel" id="panel-password"
+             aria-labelledby="tab-password" data-tabpanel="password" tabindex="0">
+      <div class="card profile-card">
+        <h2>Password &amp; security</h2>
+        <form method="post" class="profile-form">
+          <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+          <input type="hidden" name="form" value="password">
+          <div class="field">
+            <label for="pw-current">Current password</label>
+            <div class="pw-field">
+              <input type="password" id="pw-current" name="current_password" autocomplete="current-password" required
+                    <?= !empty($fieldErrors['current_password']) && $activeTab === 'password' ? ' aria-invalid="true" aria-describedby="err-pw-current"' : '' ?>>
+              <button type="button" class="pw-toggle" data-pw-toggle="pw-current" aria-pressed="false" aria-controls="pw-current">Show password</button>
+            </div>
+            <?php if (!empty($fieldErrors['current_password']) && $activeTab === 'password'): ?>
+              <p class="field-error" id="err-pw-current" role="alert"><?= e($fieldErrors['current_password']) ?></p>
+            <?php endif; ?>
+          </div>
+          <div class="field">
+            <label for="pw-new">New password</label>
+            <div class="pw-field">
+              <input type="password" id="pw-new" name="new_password" minlength="8" maxlength="128"
+                     autocomplete="new-password" required aria-describedby="pw-rules<?= !empty($fieldErrors['new_password']) ? ' err-pw-new' : '' ?>"
+                    <?= !empty($fieldErrors['new_password']) ? ' aria-invalid="true"' : '' ?>>
+              <button type="button" class="pw-toggle" data-pw-toggle="pw-new" aria-pressed="false" aria-controls="pw-new">Show password</button>
+            </div>
+            <p class="field-hint" id="pw-rules">Use 8 to 128 characters with an uppercase letter, a lowercase letter and a number, and choose a password you have not used before.</p>
+            <?php if (!empty($fieldErrors['new_password'])): ?>
+              <p class="field-error" id="err-pw-new" role="alert"><?= e($fieldErrors['new_password']) ?></p>
+            <?php endif; ?>
+          </div>
+          <div class="field">
+            <label for="pw-confirm">Confirm new password</label>
+            <div class="pw-field">
+              <input type="password" id="pw-confirm" name="confirm_password" minlength="8" maxlength="128"
+                     autocomplete="new-password" required<?= !empty($fieldErrors['confirm_password']) ? ' aria-invalid="true" aria-describedby="err-pw-confirm"' : '' ?>>
+              <button type="button" class="pw-toggle" data-pw-toggle="pw-confirm" aria-pressed="false" aria-controls="pw-confirm">Show password</button>
+            </div>
+            <?php if (!empty($fieldErrors['confirm_password'])): ?>
+              <p class="field-error" id="err-pw-confirm" role="alert"><?= e($fieldErrors['confirm_password']) ?></p>
+            <?php endif; ?>
+          </div>
+          <button type="submit" class="btn btn-primary profile-save">Change password</button>
+        </form>
+      </div>
+    </section>
   </div>
 </section>
+
+<script src="/tabs.js"></script>
 
 <?php require_once __DIR__ . '/includes/footer.php'; ?>

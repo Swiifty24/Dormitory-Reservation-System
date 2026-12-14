@@ -45,37 +45,35 @@ $user = current_user();
                 <svg class="lang-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>
                 </svg>
-                <span class="lang-flag" id="langFlag">🇺🇸</span>
                 <span class="lang-label" id="langLabel">EN</span>
                 <svg class="lang-caret" viewBox="0 0 10 6" width="10" height="6" aria-hidden="true">
                     <path d="M0 0l5 6 5-6z" fill="currentColor"/>
                 </svg>
             </button>
             <ul class="lang-dropdown" id="langDropdown" role="menu">
-                <li role="menuitem"><button class="lang-option active" data-lang="en">🇺🇸 English</button></li>
-                <li role="menuitem"><button class="lang-option" data-lang="tl">🇵🇭 Tagalog</button></li>
-                <li role="menuitem"><button class="lang-option" data-lang="cbk">🇵🇭 Chavacano</button></li>
+                <li role="menuitem"><button class="lang-option active" data-lang="en">English</button></li>
+                <li role="menuitem"><button class="lang-option" data-lang="tl">Tagalog</button></li>
+                <li role="menuitem"><button class="lang-option" data-lang="cbk">Chavacano</button></li>
             </ul>
         </div>
 
         <?php if ($user): ?>
           <!-- Signed-in users get the account control in the old Book Now slot. -->
           <div class="nav-account nav-account-cta">
-            <a href="/profile.php" class="account-avatar" aria-label="My profile" title="My profile">
+            <a href="/profile.php" class="account-avatar" aria-label="Profile & settings" title="Profile & settings">
               <?= icon('users') ?>
             </a>
             <details class="account-menu">
               <summary class="account-menu-toggle" aria-label="Account menu" title="Account menu"></summary>
               <ul class="account-dropdown">
                 <li class="account-book">
-                  <a href="/rooms.php" class="btn btn-primary" data-i18n="nav.bookNow">Book Now</a>
+                  <a href="/rooms.php" class="btn btn-primary" data-i18n="nav.bookNow">Find a room</a>
                 </li>
-                <li><a href="/profile.php"><?= icon('users') ?>My Profile</a></li>
-                <li><a href="/profile.php#settings"><?= icon('overview') ?>Settings</a></li>
-                <li><a href="/my-reservations.php"><?= icon('reservations') ?>My bookings</a></li>
-                <li><a href="/my-listings.php"><?= icon('rooms') ?>My Listings</a></li>
+                <li><a href="/profile.php"><?= icon('users') ?>Profile &amp; settings</a></li>
+                <li><a href="/my-reservations.php"><?= icon('calendar') ?>My bookings</a></li>
+                <li><a href="/my-listings.php"><?= icon('list') ?>My Listings</a></li>
                 <li class="account-create">
-                  <a href="/post-room.php" class="create-room-btn"><?= icon('rooms') ?>Create a room</a>
+                  <a href="/post-room.php" class="create-room-btn"><?= icon('plus') ?>Create a room</a>
                 </li>
                 <?php if ($user['role'] === 'admin'): ?>
                   <li><a href="/admin/overview.php"><?= icon('overview') ?>Admin</a></li>
@@ -90,7 +88,7 @@ $user = current_user();
             </details>
           </div>
         <?php else: ?>
-          <a href="/rooms.php" class="btn btn-primary nav-cta" data-i18n="nav.bookNow">Book Now</a>
+          <a href="/rooms.php" class="btn btn-primary nav-cta" data-i18n="nav.bookNow">Find a room</a>
         <?php endif; ?>
         <button class="hamburger" id="hamburger" aria-label="Toggle menu" aria-expanded="false" aria-controls="navLinks">
             <span></span><span></span><span></span>

@@ -512,13 +512,45 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 }
+// On a server error, reopen the step that owns the problem (client steps only).
+$activeStep = 1;
+if ($errors) {
+    foreach ($errors as $stepError) {
+        $stepMessage = strtolower((string)$stepError);
+        if (str_contains($stepMessage, 'photo') || str_contains($stepMessage, 'security token')) {
+            $activeStep = 4;
+        } elseif (str_contains($stepMessage, 'nearby') || str_contains($stepMessage, 'amenit')
+            || str_contains($stepMessage, 'walk')) {
+            $activeStep = 3;
+        } elseif (str_contains($stepMessage, 'address') || str_contains($stepMessage, 'map')
+            || str_contains($stepMessage, 'location') || str_contains($stepMessage, 'coordinates')
+            || str_contains($stepMessage, 'philippines')) {
+            $activeStep = 2;
+        } elseif (str_contains($stepMessage, 'title') || str_contains($stepMessage, 'description')
+            || str_contains($stepMessage, 'price') || str_contains($stepMessage, 'capacity')) {
+            $activeStep = 1;
+        } else {
+            continue;
+        }
+        break;
+    }
+}
 $pageTitle = $isEdit ? 'Edit listing' : 'Post a room';
 $pageSubtitle = $isEdit
     ? 'Update your room details and photos.'
     : 'List a room and send it to the admin for review.';
 $activeNav = 'rooms';
+$hidePageTitleBand = true;
 require_once __DIR__ . '/includes/header.php';
 ?>
+
+  <div class="account-wrap">
+  <div class="account-title">
+    <h1><?= h($pageTitle) ?></h1>
+    <?php if ($pageSubtitle !== ''): ?><p><?= h($pageSubtitle) ?></p><?php endif; ?>
+  </div>
+  <?php require_once __DIR__ . '/includes/account_nav.php'; ?>
+
 
   <?php if ($success): ?>
     <div class="card"><?= icon('pending') ?> Your listing was submitted for admin review.</div>
@@ -535,128 +567,213 @@ require_once __DIR__ . '/includes/header.php';
   <?php if (!$canSubmit): ?>
     <div class="card"><a class="btn btn-soft" href="my-listings.php">Back to my listings</a></div>
   <?php else: ?>
-  <form class="card" method="post" enctype="multipart/form-data">
+  <form class="card post-room-form" id="postRoomForm" method="post" enctype="multipart/form-data" data-default-step="<?= $activeStep ?>">
     <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
     <?php if ($isEdit): ?>
       <input type="hidden" name="room_id" value="<?= (int)$editRoom['id'] ?>">
     <?php endif; ?>
 
-    <label class="field">Title
-      <input type="text" name="title" maxlength="150" required value="<?= h($values['title']) ?>">
-    </label>
-    <label class="field">Description
-      <textarea name="description" maxlength="2000" rows="5" required><?= h($values['description']) ?></textarea>
-    </label>
-    <label class="field">Price per month
-      <input type="number" name="price_per_month" min="1" step="0.01" required value="<?= h($values['price_per_month']) ?>">
-    </label>
-    <label class="field">Capacity
-      <input type="number" name="capacity" min="1" max="10" required value="<?= h($values['capacity']) ?>">
-    </label>
-    <label class="field">Address
-      <input type="text" name="address" maxlength="255" required value="<?= h($values['address']) ?>">
-    </label>
-
-    <div class="field">
-      <span>Location on map (click or drag the marker)</span>
-      <div class="map-box" id="post-room-map"
-           data-default-lat="<?= h((string)DEFAULT_MAP_LAT) ?>"
-           data-default-lng="<?= h((string)DEFAULT_MAP_LNG) ?>"
-           data-default-zoom="<?= (int)DEFAULT_MAP_ZOOM ?>"
-           aria-label="Room location picker"></div>
-      <input type="hidden" name="latitude" id="room-lat" value="<?= h($values['latitude']) ?>">
-      <input type="hidden" name="longitude" id="room-lng" value="<?= h($values['longitude']) ?>">
-      <p class="field-hint" id="room-coords-status">
-        <?= ($values['latitude'] !== '' && $values['longitude'] !== '')
-            ? 'Pin set at ' . h($values['latitude']) . ', ' . h($values['longitude']) . '.'
-            : 'Click anywhere on the map to place the pin.' ?>
-      </p>
+    <div class="post-steps-head">
+      <p class="post-step-count" data-step-count>Step <?= $activeStep ?> of 4</p>
+      <ol class="post-step-dots" aria-hidden="true">
+        <li data-step-dot="1">1</li><li data-step-dot="2">2</li><li data-step-dot="3">3</li><li data-step-dot="4">4</li>
+      </ol>
     </div>
+    <p class="visually-hidden" aria-live="polite" data-step-live></p>
 
-    <fieldset class="field amenity-field">
-      <legend>Amenities</legend>
-      <div class="amenity-options">
-        <?php foreach ($allAmenities as $amenity): ?>
-          <label class="amenity-option">
-            <input type="checkbox" name="amenities[]" value="<?= (int)$amenity['id'] ?>"
-              <?= in_array((int)$amenity['id'], $selectedAmenities, true) ? 'checked' : '' ?>>
-            <?= icon((string)$amenity['icon']) ?>
-            <span><?= h((string)$amenity['label']) ?></span>
-          </label>
-        <?php endforeach; ?>
+    <!-- Step 1: Basics -->
+    <section class="post-step" data-step="1" aria-labelledby="postStep1Title">
+      <h2 id="postStep1Title">Basics</h2>
+      <div class="field">
+        <label for="room-title">Title</label>
+        <input type="text" id="room-title" name="title" maxlength="150" required
+               value="<?= h($values['title']) ?>" aria-describedby="err-title">
+        <p class="field-error" id="err-title" role="alert" hidden></p>
       </div>
-    </fieldset>
-
-    <label class="field">Other amenities (optional)
-      <input type="text" name="other_amenities" maxlength="255" value="<?= h($otherAmenities) ?>">
-    </label>
-
-    <fieldset class="field nearby-field">
-      <legend>Nearby places (up to 8)</legend>
-      <div class="nearby-rows" data-nearby-rows>
-        <?php foreach (array_slice($nearbyRows, 0, 8) as $place): ?>
-          <div class="nearby-row" data-nearby-row>
-            <label class="field">Name
-              <input type="text" name="nearby_name[]" maxlength="80" value="<?= h((string)($place['name'] ?? '')) ?>">
-            </label>
-            <label class="field">Category
-              <select name="nearby_category[]">
-                <?php foreach ($nearbyCategories as $value => $label): ?>
-                  <option value="<?= h($value) ?>" <?= ($place['category'] ?? '') === $value ? 'selected' : '' ?>><?= h($label) ?></option>
-                <?php endforeach; ?>
-              </select>
-            </label>
-            <label class="field">Walk (min)
-              <input type="number" name="nearby_minutes[]" min="1" max="120" value="<?= h((string)($place['walk_minutes'] ?? '')) ?>">
-            </label>
-            <button type="button" class="btn btn-soft nearby-remove" data-nearby-remove>Remove</button>
-          </div>
-        <?php endforeach; ?>
+      <div class="field">
+        <label for="room-description">Description</label>
+        <textarea id="room-description" name="description" maxlength="2000" rows="5" required
+                  aria-describedby="err-description"><?= h($values['description']) ?></textarea>
+        <p class="field-error" id="err-description" role="alert" hidden></p>
       </div>
-      <template id="nearby-row-template">
-        <div class="nearby-row" data-nearby-row>
-          <label class="field">Name
-            <input type="text" name="nearby_name[]" maxlength="80">
-          </label>
-          <label class="field">Category
-            <select name="nearby_category[]">
-              <?php foreach ($nearbyCategories as $value => $label): ?>
-                <option value="<?= h($value) ?>"><?= h($label) ?></option>
-              <?php endforeach; ?>
-            </select>
-          </label>
-          <label class="field">Walk (min)
-            <input type="number" name="nearby_minutes[]" min="1" max="120">
-          </label>
-          <button type="button" class="btn btn-soft nearby-remove" data-nearby-remove>Remove</button>
-        </div>
-      </template>
-      <button type="button" class="btn btn-soft" data-nearby-add>Add nearby place</button>
-    </fieldset>
+      <div class="field">
+        <label for="room-price">Monthly price for the whole room (₱)</label>
+        <input type="number" id="room-price" name="price_per_month" min="1" step="0.01" required
+               value="<?= h($values['price_per_month']) ?>" aria-describedby="err-price">
+        <p class="field-error" id="err-price" role="alert" hidden></p>
+      </div>
+      <div class="field">
+        <label for="room-capacity">Capacity (beds)</label>
+        <input type="number" id="room-capacity" name="capacity" min="1" max="10" required
+               value="<?= h($values['capacity']) ?>" aria-describedby="err-capacity">
+        <p class="field-error" id="err-capacity" role="alert" hidden></p>
+        <p class="post-price-per-bed" data-price-per-bed><?= (is_numeric($values['price_per_month'] ?? null) && (float)$values['price_per_month'] >= 1 && (int)($values['capacity'] ?? 0) >= 1) ? '= ₱' . h(number_format(((float)$values['price_per_month']) / max(1, (int)$values['capacity']), floor(((float)$values['price_per_month']) / max(1, (int)$values['capacity'])) === ((float)$values['price_per_month'] / max(1, (int)$values['capacity'])) ? 0 : 2)) . ' per bed' : '' ?></p>
+      </div>
+      <div class="post-step-actions">
+        <button type="button" class="btn btn-primary" data-step-next>Next</button>
+      </div>
+    </section>
 
-    <?php if ($isEdit && $editPhotos): ?>
-      <fieldset class="field">
-        <legend>Current photos</legend>
-        <div class="listing-photo-grid">
-          <?php foreach ($editPhotos as $photo): ?>
-            <label class="listing-photo">
-              <img src="<?= h('/' . ltrim((string)$photo['file_path'], '/')) ?>" alt="Room photo" loading="lazy">
-              <span>
-                <input type="checkbox" name="remove_photos[]" value="<?= (int)$photo['id'] ?>">
-                Remove
-              </span>
+    <!-- Step 2: Location -->
+    <section class="post-step" data-step="2" aria-labelledby="postStep2Title">
+      <h2 id="postStep2Title">Location</h2>
+      <div class="field">
+        <label for="room-address">Address</label>
+        <input type="text" id="room-address" name="address" maxlength="255" required
+               value="<?= h($values['address']) ?>" aria-describedby="err-address">
+        <button type="button" class="btn btn-soft address-find-btn" id="find-address-btn">Find address on map</button>
+        <p class="field-hint" id="address-find-status" role="status"></p>
+        <p class="field-error" id="err-address" role="alert" hidden></p>
+      </div>
+      <div class="field">
+        <span id="post-map-label">Location on map (click or drag the marker)</span>
+        <div class="map-box post-room-map" id="post-room-map"
+             data-default-lat="<?= h((string)DEFAULT_MAP_LAT) ?>"
+             data-default-lng="<?= h((string)DEFAULT_MAP_LNG) ?>"
+             data-default-zoom="<?= (int)DEFAULT_MAP_ZOOM ?>"
+             aria-labelledby="post-map-label" aria-label="Room location picker"></div>
+        <input type="hidden" name="latitude" id="room-lat" value="<?= h($values['latitude']) ?>">
+        <input type="hidden" name="longitude" id="room-lng" value="<?= h($values['longitude']) ?>">
+        <p class="field-hint" id="room-coords-status" aria-describedby="err-location">
+          <?= ($values['latitude'] !== '' && $values['longitude'] !== '')
+              ? 'Pin set at ' . h($values['latitude']) . ', ' . h($values['longitude']) . '.'
+              : 'Click anywhere on the map to place the pin.' ?>
+        </p>
+        <p class="field-error" id="err-location" role="alert" hidden></p>
+      </div>
+      <div class="post-step-actions">
+        <button type="button" class="btn btn-soft" data-step-back>Back</button>
+        <button type="button" class="btn btn-primary" data-step-next>Next</button>
+      </div>
+    </section>
+
+    <!-- Step 3: Features -->
+    <section class="post-step" data-step="3" aria-labelledby="postStep3Title">
+      <h2 id="postStep3Title">Features</h2>
+      <fieldset class="field amenity-field">
+        <legend>Amenities</legend>
+        <div class="amenity-options">
+          <?php foreach ($allAmenities as $amenity): ?>
+            <label class="amenity-pill">
+              <input type="checkbox" name="amenities[]" value="<?= (int)$amenity['id'] ?>"
+                <?= in_array((int)$amenity['id'], $selectedAmenities, true) ? 'checked' : '' ?>>
+              <?= icon((string)$amenity['icon']) ?>
+              <span><?= h((string)$amenity['label']) ?></span>
             </label>
           <?php endforeach; ?>
         </div>
       </fieldset>
-    <?php endif; ?>
 
-    <label class="field">
-      <?= $isEdit ? 'Add photos' : 'Photos' ?> (JPG or PNG, up to 4 total, 2 MB each)
-      <input type="file" name="photos[]" accept="image/jpeg,image/png" multiple>
-    </label>
+      <div class="field">
+        <label for="room-other-amenities">Other amenities (optional)</label>
+        <input type="text" id="room-other-amenities" name="other_amenities" maxlength="255" value="<?= h($otherAmenities) ?>" aria-describedby="err-other-amenities">
+        <p class="field-error" id="err-other-amenities" role="alert" hidden></p>
+      </div>
 
-    <button type="submit" class="btn btn-soft"><?= $isEdit ? 'Save changes' : 'Submit for review' ?></button>
+      <fieldset class="field nearby-field">
+        <legend>Nearby places (up to 8)</legend>
+        <div class="nearby-rows" data-nearby-rows>
+          <?php foreach (array_slice($nearbyRows, 0, 8) as $place): ?>
+            <div class="nearby-row" data-nearby-row>
+              <label class="field">Name
+                <input type="text" name="nearby_name[]" maxlength="80" value="<?= h((string)($place['name'] ?? '')) ?>">
+              </label>
+              <label class="field">Category
+                <select name="nearby_category[]">
+                  <?php foreach ($nearbyCategories as $value => $label): ?>
+                    <option value="<?= h($value) ?>" <?= ($place['category'] ?? '') === $value ? 'selected' : '' ?>><?= h($label) ?></option>
+                  <?php endforeach; ?>
+                </select>
+              </label>
+              <label class="field">Walk (min)
+                <input type="number" name="nearby_minutes[]" min="1" max="120" value="<?= h((string)($place['walk_minutes'] ?? '')) ?>">
+              </label>
+              <button type="button" class="btn btn-soft nearby-remove" data-nearby-remove>Remove</button>
+              <p class="field-error nearby-error" role="alert" hidden></p>
+            </div>
+          <?php endforeach; ?>
+        </div>
+        <template id="nearby-row-template">
+          <div class="nearby-row" data-nearby-row>
+            <label class="field">Name
+              <input type="text" name="nearby_name[]" maxlength="80">
+            </label>
+            <label class="field">Category
+              <select name="nearby_category[]">
+                <?php foreach ($nearbyCategories as $value => $label): ?>
+                  <option value="<?= h($value) ?>"><?= h($label) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </label>
+            <label class="field">Walk (min)
+              <input type="number" name="nearby_minutes[]" min="1" max="120">
+            </label>
+            <button type="button" class="btn btn-soft nearby-remove" data-nearby-remove>Remove</button>
+            <p class="field-error nearby-error" role="alert" hidden></p>
+          </div>
+        </template>
+        <button type="button" class="btn btn-soft" data-nearby-add>Add nearby place</button>
+      </fieldset>
+      <div class="post-step-actions">
+        <button type="button" class="btn btn-soft" data-step-back>Back</button>
+        <button type="button" class="btn btn-primary" data-step-next>Next</button>
+      </div>
+    </section>
+
+    <!-- Step 4: Photos & review -->
+    <section class="post-step" data-step="4" aria-labelledby="postStep4Title">
+      <h2 id="postStep4Title">Photos &amp; review</h2>
+
+      <?php if ($isEdit && $editPhotos): ?>
+        <fieldset class="field">
+          <legend>Current photos</legend>
+          <p class="field-hint">The first photo is the cover. Tick Remove on any photo you want to delete.</p>
+          <div class="listing-photo-grid">
+            <?php foreach ($editPhotos as $photoIndex => $photo): ?>
+              <label class="listing-photo">
+                <img src="<?= h('/' . ltrim((string)$photo['file_path'], '/')) ?>" alt="Room photo" loading="lazy">
+                <?php if ($photoIndex === 0): ?><span class="photo-cover-badge">Cover</span><?php endif; ?>
+                <span class="photo-remove-toggle">
+                  <input type="checkbox" name="remove_photos[]" value="<?= (int)$photo['id'] ?>" data-existing-photo-remove>
+                  Remove
+                </span>
+              </label>
+            <?php endforeach; ?>
+          </div>
+        </fieldset>
+      <?php endif; ?>
+
+      <div class="field">
+        <label for="room-photos"><?= $isEdit ? 'Add photos' : 'Photos' ?> (JPG or PNG, up to 4 total, 2 MB each)</label>
+        <label class="photo-upload" for="room-photos">
+          <?= icon('plus') ?>
+          <span><strong>Choose photos</strong><br>or drop them here — first photo is the cover</span>
+        </label>
+        <input type="file" id="room-photos" class="photo-upload-input" name="photos[]" accept="image/jpeg,image/png" multiple aria-describedby="err-photos photo-count">
+        <div class="photo-preview-grid" data-photo-previews></div>
+        <p class="field-hint" id="photo-count" data-photo-count></p>
+        <p class="field-error" id="err-photos" role="alert" hidden></p>
+      </div>
+
+      <div class="post-review">
+        <h3>Review your listing</h3>
+        <dl class="post-review-summary" data-review-summary>
+          <div><dt>Title</dt><dd data-review="title"><?= h($values['title'] !== '' ? $values['title'] : '—') ?></dd></div>
+          <div><dt>Whole-room price</dt><dd data-review="price"><?= $values['price_per_month'] !== '' ? '₱' . h(number_format((float)$values['price_per_month'], 2)) . ' / month' : '—' ?></dd></div>
+          <div><dt>Per bed</dt><dd data-review="per-bed" data-price-per-bed></dd></div>
+          <div><dt>Beds</dt><dd data-review="capacity"><?= h((string)$values['capacity'] !== '' ? (string)$values['capacity'] : '—') ?></dd></div>
+          <div><dt>Address</dt><dd data-review="address"><?= h($values['address'] !== '' ? $values['address'] : '—') ?></dd></div>
+          <div><dt>Amenities</dt><dd data-review="amenities"></dd></div>
+          <div><dt>Nearby places</dt><dd data-review="nearby"></dd></div>
+          <div><dt>Photos</dt><dd data-review="photos"></dd></div>
+        </dl>
+      </div>
+
+      <div class="post-step-actions">
+        <button type="button" class="btn btn-soft" data-step-back>Back</button>
+        <button type="submit" class="btn btn-primary post-submit">Submit for review</button>
+      </div>
+    </section>
   </form>
   <?php endif; ?>
 
@@ -701,6 +818,418 @@ require_once __DIR__ . '/includes/header.php';
 })();
 </script>
 
+<script>
+(function () {
+  'use strict';
+  var form = document.getElementById('postRoomForm');
+  if (!form) return;
+
+  form.classList.add('is-enhanced'); // without JS every step stays visible
+  form.noValidate = true; // JS validates per step; server checks run again on POST
+
+  var sections = Array.prototype.slice.call(form.querySelectorAll('[data-step]'));
+  var dots = Array.prototype.slice.call(form.querySelectorAll('[data-step-dot]'));
+  var countEl = form.querySelector('[data-step-count]');
+  var liveEl = form.querySelector('[data-step-live]');
+  var stepNames = ['', 'Basics', 'Location', 'Features', 'Photos & review'];
+  var current = 1;
+
+  var titleInput = document.getElementById('room-title');
+  var descInput = document.getElementById('room-description');
+  var priceInput = document.getElementById('room-price');
+  var capacityInput = document.getElementById('room-capacity');
+  var addressInput = document.getElementById('room-address');
+  var latInput = document.getElementById('room-lat');
+  var lngInput = document.getElementById('room-lng');
+  var otherInput = document.getElementById('room-other-amenities');
+  var photoInput = document.getElementById('room-photos');
+  var previewsEl = form.querySelector('[data-photo-previews]');
+  var photoCountEl = form.querySelector('[data-photo-count]');
+
+  function fmtPeso(n) {
+    var rounded = Math.round(n * 100) / 100;
+    var text = rounded.toFixed(Math.abs(rounded - Math.round(rounded)) < 0.005 ? 0 : 2)
+      .replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return '₱' + text;
+  }
+  function perBedText() {
+    var price = parseFloat(priceInput.value);
+    var beds = parseInt(capacityInput.value, 10);
+    if (!price || price < 1 || !beds || beds < 1) return '';
+    return fmtPeso(price / beds);
+  }
+  function updatePricePerBed() {
+    var text = perBedText();
+    form.querySelectorAll('[data-price-per-bed]').forEach(function (el) {
+      el.textContent = text ? '= ' + text + ' per bed' : '';
+    });
+  }
+  function setError(id, message) {
+    var el = document.getElementById(id);
+    var input = el && id === 'err-photos' ? photoInput
+      : form.querySelector('[aria-describedby~="' + id + '"]');
+    if (el) {
+      el.textContent = message || '';
+      el.hidden = !message;
+    }
+    if (input) {
+      if (message) input.setAttribute('aria-invalid', 'true');
+      else input.removeAttribute('aria-invalid');
+    }
+    return !message;
+  }
+  function keptPhotoCount() {
+    var kept = 0;
+    form.querySelectorAll('[data-existing-photo-remove]').forEach(function (box) {
+      if (!box.checked) kept++;
+    });
+    return kept;
+  }
+  // Address check reads the field's CURRENT value (autofill, paste, blur all
+  // count) and only complains when it is really empty or too long.
+  function addressIsValid() {
+    var value = addressInput.value.trim();
+    return value !== '' && value.length <= 255;
+  }
+  function updateAddressError() {
+    setError('err-address', addressIsValid()
+      ? '' : 'Address is required and must be 255 characters or fewer.');
+  }
+  function validateStep(step) {
+    var ok = true;
+    if (step === 1) {
+      ok = setError('err-title', !titleInput.value.trim()
+        ? 'Title is required and must be 150 characters or fewer.' : '') && ok;
+      ok = setError('err-description', !descInput.value.trim()
+        ? 'Description is required and must be 2000 characters or fewer.' : '') && ok;
+      var price = parseFloat(priceInput.value);
+      ok = setError('err-price', !(price >= 1 && price <= 99999999.99)
+        ? 'Enter a valid monthly price of at least 1.' : '') && ok;
+      var cap = parseInt(capacityInput.value, 10);
+      ok = setError('err-capacity', !(cap >= 1 && cap <= 10 && String(cap) === capacityInput.value.trim())
+        ? 'Capacity must be between 1 and 10.' : '') && ok;
+    } else if (step === 2) {
+      updateAddressError();
+      ok = addressIsValid() && ok;
+      ok = setError('err-location', !(latInput.value.trim() && lngInput.value.trim())
+        ? 'Click the map to set the room location.' : '') && ok;
+    } else if (step === 3) {
+      ok = setError('err-other-amenities', otherInput.value.length > 255
+        ? 'Other amenities must be 255 characters or fewer.' : '') && ok;
+      form.querySelectorAll('[data-nearby-row]').forEach(function (row) {
+        var name = row.querySelector('[name="nearby_name[]"]');
+        var minutes = row.querySelector('[name="nearby_minutes[]"]');
+        var errEl = row.querySelector('.nearby-error');
+        var message = '';
+        if (name && minutes && (name.value.trim() !== '' || minutes.value.trim() !== '')) {
+          if (name.value.trim() === '' || name.value.length > 80) {
+            message = 'Each nearby place needs a name of 80 characters or fewer.';
+          } else {
+            var mins = parseInt(minutes.value, 10);
+            if (!(mins >= 1 && mins <= 120 && String(mins) === minutes.value.trim())) {
+              message = 'Walking minutes must be a number from 1 to 120.';
+            }
+          }
+        }
+        if (errEl) {
+          errEl.textContent = message;
+          errEl.hidden = !message;
+        }
+        if (message) ok = false;
+      });
+    } else if (step === 4) {
+      var files = photoInput.files ? Array.prototype.slice.call(photoInput.files) : [];
+      var total = keptPhotoCount() + files.length;
+      var msg = '';
+      if (total > 4) {
+        msg = 'A listing can have at most 4 photos.';
+      } else {
+        for (var i = 0; i < files.length; i++) {
+          if (files[i].type !== 'image/jpeg' && files[i].type !== 'image/png') {
+            msg = 'Only JPG and PNG photos are allowed.';
+            break;
+          }
+          if (files[i].size <= 0 || files[i].size > 2 * 1024 * 1024) {
+            msg = 'Each photo must be under 2 MB.';
+            break;
+          }
+        }
+      }
+      ok = setError('err-photos', msg) && ok;
+    }
+    return ok;
+  }
+  function showStep(step, focus) {
+    current = Math.max(1, Math.min(4, step));
+    sections.forEach(function (section) {
+      section.classList.toggle('is-current', parseInt(section.dataset.step, 10) === current);
+    });
+    dots.forEach(function (dot) {
+      var n = parseInt(dot.dataset.stepDot, 10);
+      dot.classList.toggle('is-active', n === current);
+      dot.classList.toggle('is-done', n < current);
+    });
+    if (countEl) countEl.textContent = 'Step ' + current + ' of 4';
+    if (liveEl) liveEl.textContent = 'Step ' + current + ' of 4: ' + stepNames[current];
+    if (current === 2) {
+      window.__postRoomWantedMap = true;
+      if (typeof window.postRoomInitMap === 'function') window.postRoomInitMap();
+    }
+    if (current === 4) updateReview();
+    if (focus !== false) {
+      var first = sections[current - 1].querySelector('input:not([type="hidden"]), select, textarea');
+      if (first) first.focus();
+    }
+  }
+  function updateReview() {
+    var put = function (key, text) {
+      var el = form.querySelector('[data-review="' + key + '"]');
+      if (el) el.textContent = text || '—';
+    };
+    put('title', titleInput.value.trim());
+    var price = parseFloat(priceInput.value);
+    put('price', price >= 1 ? fmtPeso(price) + ' / month' : '');
+    put('capacity', capacityInput.value.trim());
+    var perBed = perBedText();
+    put('per-bed', perBed ? perBed + ' / bed' : '');
+    put('address', addressInput.value.trim());
+    var labels = [];
+    form.querySelectorAll('[name="amenities[]"]:checked').forEach(function (box) {
+      var label = box.closest('label');
+      var span = label ? label.querySelector('span') : null;
+      labels.push(span ? span.textContent.trim() : '');
+    });
+    put('amenities', labels.filter(Boolean).join(', '));
+    var nearbyNames = [];
+    form.querySelectorAll('[name="nearby_name[]"]').forEach(function (input) {
+      if (input.value.trim() !== '') nearbyNames.push(input.value.trim());
+    });
+    put('nearby', nearbyNames.join(', '));
+    updatePhotoCount();
+  }
+  function updatePhotoCount() {
+    if (!photoCountEl) return;
+    var files = photoInput.files ? photoInput.files.length : 0;
+    var total = keptPhotoCount() + files;
+    photoCountEl.textContent = total + ' of 4 photos (first photo is the cover)';
+  }
+  function renderPreviews() {
+    if (!previewsEl || !photoInput.files) return;
+    previewsEl.innerHTML = '';
+    Array.prototype.slice.call(photoInput.files).forEach(function (file, index) {
+      var figure = document.createElement('figure');
+      figure.className = 'photo-preview';
+      var img = document.createElement('img');
+      img.src = URL.createObjectURL(file);
+      img.alt = '';
+      img.loading = 'lazy';
+      var remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'photo-preview-remove';
+      remove.textContent = 'Remove';
+      remove.setAttribute('aria-label', 'Remove photo ' + file.name);
+      remove.addEventListener('click', function () {
+        var kept = Array.prototype.slice.call(photoInput.files).filter(function (_, i) { return i !== index; });
+        var transfer = new DataTransfer();
+        kept.forEach(function (f) { transfer.items.add(f); });
+        photoInput.files = transfer.files;
+        renderPreviews();
+        updatePhotoCount();
+        updateReview();
+      });
+      figure.appendChild(img);
+      figure.appendChild(remove);
+      previewsEl.appendChild(figure);
+    });
+    updatePhotoCount();
+  }
+
+  form.querySelectorAll('[data-step-next]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      if (validateStep(current)) showStep(current + 1);
+    });
+  });
+  form.querySelectorAll('[data-step-back]').forEach(function (button) {
+    button.addEventListener('click', function () { showStep(current - 1); });
+  });
+  form.addEventListener('submit', function (event) {
+    for (var s = 1; s <= 4; s++) {
+      if (!validateStep(s)) {
+        event.preventDefault();
+        showStep(s);
+        return;
+      }
+    }
+  });
+  [priceInput, capacityInput].forEach(function (input) {
+    input.addEventListener('input', function () { updatePricePerBed(); updateReview(); });
+  });
+  [titleInput, descInput, otherInput].forEach(function (input) {
+    input.addEventListener('input', updateReview);
+  });
+  ['input', 'change', 'blur'].forEach(function (eventName) {
+    addressInput.addEventListener(eventName, function () {
+      updateAddressError();
+      updateReview();
+      if (eventName === 'blur' || eventName === 'change') autoLookupAddress();
+    });
+  });
+  updateAddressError(); // once on load, so autofilled values count
+  form.addEventListener('change', function (event) {
+    if (event.target.name === 'amenities[]' || event.target.name === 'nearby_name[]'
+      || event.target.hasAttribute('data-existing-photo-remove')) {
+      updateReview();
+    }
+  });
+  if (photoInput) {
+    photoInput.addEventListener('change', function () {
+      setError('err-photos', '');
+      renderPreviews();
+      updateReview();
+    });
+    var dropZone = form.querySelector('.photo-upload');
+    if (dropZone) {
+      ['dragenter', 'dragover'].forEach(function (name) {
+        dropZone.addEventListener(name, function (event) {
+          event.preventDefault();
+          dropZone.classList.add('is-dragging');
+        });
+      });
+      ['dragleave', 'drop'].forEach(function (name) {
+        dropZone.addEventListener(name, function (event) {
+          event.preventDefault();
+          dropZone.classList.remove('is-dragging');
+        });
+      });
+      dropZone.addEventListener('drop', function (event) {
+        if (event.dataTransfer && event.dataTransfer.files.length) {
+          photoInput.files = event.dataTransfer.files;
+          photoInput.dispatchEvent(new Event('change'));
+        }
+      });
+    }
+  }
+
+  // ── Find the address on the map (Nominatim, one request per action) ──
+  var findAddressBtn = document.getElementById('find-address-btn');
+  var addressStatusEl = document.getElementById('address-find-status');
+  var userPlacedPin = latInput.value.trim() !== '' && lngInput.value.trim() !== '';
+  var autoLookupDone = false;
+  var lookupToken = 0;
+
+  // The map script calls this after a click or drag, so the automatic
+  // address lookup never fights an owner-placed pin (the button still works).
+  window.postRoomPinPlaced = function () { userPlacedPin = true; };
+  function setAddressStatus(message) {
+    if (addressStatusEl) addressStatusEl.textContent = message;
+  }
+  // Simpler queries to retry with: street prefixes/house numbers removed,
+  // then only the last 2-3 comma-separated parts.
+  function simplifiedQueries(address) {
+    var parts = address.split(',').map(function (part) { return part.trim(); })
+      .filter(function (part) { return part !== ''; });
+    var cleaned = parts.map(function (part) {
+      return part
+        .replace(/^(blk\.?|block|lot|unit|bldg\.?|building|purok|phase|house|hs\.?)\s*[#\w-]*/i, '')
+        .replace(/\b(blk\.?|lot|unit)\s*[#\w-]*/gi, '')
+        .replace(/^#?\d+[a-z]?\s+/i, '')
+        .trim();
+    }).filter(function (part) { return part !== ''; });
+    var queries = [];
+    var lessSpecific = cleaned.length < parts.length
+      || cleaned.join(', ') !== parts.join(', ');
+    if (lessSpecific) queries.push(cleaned.join(', '));
+    if (parts.length > 3) queries.push(parts.slice(-3).join(', '));
+    if (parts.length > 2) queries.push(parts.slice(-2).join(', '));
+    // De-duplicate and skip the original address.
+    var original = address.trim().toLowerCase();
+    return queries.filter(function (query, index) {
+      return query.trim() !== '' && query.toLowerCase() !== original
+        && queries.indexOf(query) === index;
+    });
+  }
+  function searchNominatim(query) {
+    var url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ph&q='
+      + encodeURIComponent(query);
+    return fetch(url, { headers: { Accept: 'application/json' } })
+      .then(function (response) {
+        if (!response.ok) throw new Error('lookup failed');
+        return response.json();
+      })
+      .then(function (data) {
+        return Array.isArray(data) && data.length ? data[0] : null;
+      });
+  }
+  function lookupAddress() {
+    var address = addressInput.value.trim();
+    if (!address || typeof window.postRoomInitMap !== 'function') return;
+    // The map must exist to move a marker on it; step 2 is visible here.
+    window.postRoomInitMap();
+    var token = ++lookupToken;
+    if (findAddressBtn) findAddressBtn.disabled = true;
+    setAddressStatus('Searching for your address…');
+
+    var queries = [address].concat(simplifiedQueries(address));
+    var index = 0;
+    function attempt() {
+      if (index >= queries.length) return null;
+      var query = queries[index];
+      return searchNominatim(query).then(function (result) {
+        if (result) return { result: result, index: index };
+        index++;
+        return attempt();
+      });
+    }
+
+    attempt()
+      .then(function (found) {
+        if (token !== lookupToken) return;
+        if (!found) {
+          setAddressStatus('We could not find that address. Click the map or drag the pin to the right spot.');
+          return;
+        }
+        var lat = parseFloat(found.result.lat);
+        var lng = parseFloat(found.result.lon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+          setAddressStatus('We could not find that address. Click the map or drag the pin to the right spot.');
+          return;
+        }
+        if (window.postRoomSetPin) {
+          // Simplified query matched → zoom 15, exact query → zoom 17.
+          window.postRoomSetPin({ lat: lat, lng: lng }, found.index === 0 ? 17 : 15);
+        }
+        setAddressStatus('Pin placed near your address. Drag it to the exact spot.');
+      })
+      .catch(function () {
+        if (token === lookupToken) {
+          setAddressStatus('We could not find that address. Click the map or drag the pin to the right spot.');
+        }
+      })
+      .then(function () {
+        if (findAddressBtn) findAddressBtn.disabled = false;
+      });
+  }
+  function autoLookupAddress() {
+    // Once per visit, and only if the owner has not placed the pin themselves.
+    if (autoLookupDone || userPlacedPin) return;
+    if (!addressIsValid()) return;
+    autoLookupDone = true;
+    lookupAddress();
+  }
+  if (findAddressBtn) {
+    findAddressBtn.addEventListener('click', function () {
+      autoLookupDone = true;
+      lookupAddress(); // the button always overrides
+    });
+  }
+
+  updatePricePerBed();
+  updateReview();
+  var initial = parseInt(form.dataset.defaultStep, 10) || 1;
+  showStep(initial, false);
+})();
+</script>
+
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <script>
@@ -721,18 +1250,9 @@ require_once __DIR__ . '/includes/header.php';
   var hasPin = Number.isFinite(initialLat) && Number.isFinite(initialLng)
     && latInput.value.trim() !== '' && lngInput.value.trim() !== '';
 
-  var map = L.map(mapEl).setView(
-    hasPin ? [initialLat, initialLng] : [defaultLat, defaultLng],
-    hasPin ? 15 : defaultZoom
-  );
-
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19,
-    attribution: '&copy; OpenStreetMap contributors'
-  }).addTo(map);
-
+  var map = null;
   var marker = null;
-  function setPin(latlng) {
+  function setPin(latlng, zoom) {
     var lat = latlng.lat.toFixed(6);
     var lng = latlng.lng.toFixed(6);
     latInput.value = lat;
@@ -743,34 +1263,55 @@ require_once __DIR__ . '/includes/header.php';
     if (!marker) {
       marker = L.marker([latlng.lat, latlng.lng], { draggable: true }).addTo(map);
       marker.on('dragend', function () {
+        if (window.postRoomPinPlaced) window.postRoomPinPlaced();
         setPin(marker.getLatLng());
       });
     } else {
       marker.setLatLng(latlng);
     }
+    if (map) {
+      map.setView([latlng.lat, latlng.lng], zoom || map.getZoom() || 15);
+    }
   }
 
-  if (hasPin) {
-    setPin({ lat: initialLat, lng: initialLng });
-  }
-
-  map.on('click', function (event) {
-    setPin(event.latlng);
-  });
-
-  var form = mapEl.closest('form');
-  if (form) {
-    form.addEventListener('submit', function (event) {
-      if (latInput.value.trim() === '' || lngInput.value.trim() === '') {
-        event.preventDefault();
-        if (statusEl) {
-          statusEl.textContent = 'Please click the map to set the room location before submitting.';
-        }
-        mapEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  // Created the first time step 2 is shown (a hidden container would size
+  // the map to 0); invalidateSize() once visible so it never renders gray.
+  function initPostRoomMap() {
+    if (typeof L === 'undefined') return;
+    if (!map) {
+      map = L.map(mapEl).setView(
+        hasPin ? [initialLat, initialLng] : [defaultLat, defaultLng],
+        hasPin ? 15 : defaultZoom
+      );
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors'
+      }).addTo(map);
+      if (hasPin) {
+        setPin({ lat: initialLat, lng: initialLng });
       }
-    });
+      map.on('click', function (event) {
+        if (window.postRoomPinPlaced) window.postRoomPinPlaced();
+        setPin(event.latlng);
+      });
+    }
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(function () { map.invalidateSize(); });
+    } else {
+      setTimeout(function () { map.invalidateSize(); }, 0);
+    }
   }
+
+  window.postRoomInitMap = initPostRoomMap;
+  // Entry point for the address lookup (steps script): move the pin + zoom.
+  window.postRoomSetPin = function (latlng, zoom) {
+    initPostRoomMap();
+    setPin(latlng, zoom);
+  };
+  // The steps script runs first and may already be on step 2 (server error).
+  if (window.__postRoomWantedMap) initPostRoomMap();
 })();
 </script>
 
+  </div><!-- /.account-wrap -->
 <?php require_once __DIR__ . '/includes/footer.php'; ?>

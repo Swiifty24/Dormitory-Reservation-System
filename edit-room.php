@@ -13,12 +13,15 @@ function edit_room_not_found(): void
     $pageTitle = 'Listing not found';
     $pageSubtitle = '';
     $activeNav = 'rooms';
+    $hidePageTitleBand = true;
     require __DIR__ . '/includes/header.php';
     ?>
-    <div class="card">
-      <h1>Listing not found</h1>
-      <p>This listing does not exist or does not belong to you.</p>
-      <a class="btn btn-soft" href="/my-listings.php">Back to my listings</a>
+    <div class="account-wrap">
+      <div class="card">
+        <h1>Listing not found</h1>
+        <p>This listing does not exist or does not belong to you.</p>
+        <a class="btn btn-soft" href="/my-listings.php">Back to my listings</a>
+      </div>
     </div>
     <?php
     require __DIR__ . '/includes/footer.php';

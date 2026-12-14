@@ -38,7 +38,7 @@ Room details such as prices, amenities and house rules are still marked `[TODO]`
    ```
    Enter `admin` (or a valid email) and a password of at least 8 characters. There is no default admin login. Delete the script after use.
 6. Start PHP: `php -S localhost:8000`
-7. Open `http://localhost:8000/index.php`. User login is at `/login.php`; admin login is at `/adminlogin.php`.
+7. Open `http://localhost:8000/index.php`. User login is at `/login.php`; admin login is at `/admin/login.php`.
 
 ## Backups
 
@@ -56,7 +56,7 @@ mysql -h <vm-ip> -u dorm -p dorm_db < backup-FILE.sql
 
 ## Folder structure
 
-- `index.php`, `rooms.php`, `reserve.php`, `contact.php`, `login.php`, `register.php`, `profile.php`, `adminlogin.php` — public pages
+- `index.php`, `rooms.php`, `reserve.php`, `contact.php`, `login.php`, `register.php`, `profile.php` — public pages
 - `admin/` — login plus admin pages (overview, pending, rooms, capacity, reservations, activity)
 - `includes/` — auth helpers, icons and shared admin header/footer
 - `images/` — `icons.svg` used by the admin pages; `Images/` — room photos

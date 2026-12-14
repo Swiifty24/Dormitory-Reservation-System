@@ -14,8 +14,13 @@ $knownActions = [
     'room_deleted'      => 'Room deleted',
     'room_approved'     => 'Room approved',
     'room_declined'     => 'Room declined',
+    'listing_approved'  => 'Listing approved',
+    'listing_declined'  => 'Listing declined',
     'booking_created'   => 'Booking created',
     'booking_cancelled' => 'Booking cancelled',
+    'stay_ended'        => 'Stay ended (moved out)',
+    'profile_updated'   => 'Profile updated',
+    'password_changed'  => 'Password changed',
 ];
 
 $roleBadges = [
@@ -102,11 +107,16 @@ if (isset($pdo) && $pdo instanceof PDO) {
         $offset = ($page - 1) * $perPage;
 
         $listStmt = $pdo->prepare(
-            'SELECT a.id, a.actor_id, a.actor_role, a.action, a.target_type, a.target_id,
+            "SELECT a.id, a.admin_id, a.actor_id, a.actor_role, a.action, a.target_type, a.target_id,
                     a.target, a.details, a.created_at,
-                    u.full_name, u.email
+                    u.full_name, u.email, u.role AS user_role,
+                    COALESCE(NULLIF(r.title, ''), NULLIF(rr.title, '')) AS room_title,
+                    r.decline_reason AS room_decline_reason
              FROM activity_log a
-             LEFT JOIN users u ON u.id = COALESCE(a.actor_id, a.admin_id)'
+             LEFT JOIN users u ON u.id = COALESCE(a.actor_id, a.admin_id)
+             LEFT JOIN rooms r ON a.target_type = 'room' AND r.id = a.target_id
+             LEFT JOIN reservations rv ON a.target_type = 'reservation' AND rv.id = a.target_id
+             LEFT JOIN rooms rr ON rr.id = rv.room_id"
             . $whereSql
             . ' ORDER BY a.created_at DESC, a.id DESC
                 LIMIT ? OFFSET ?'
@@ -169,7 +179,7 @@ $baseQuery = array_filter([
 <?php elseif (empty($rows)): ?>
   <div class="card"><p>No activity found.</p></div>
 <?php else: ?>
-  <div class="card">
+  <div class="card table-card">
     <div class="table-wrap">
       <table>
         <thead>
@@ -186,6 +196,9 @@ $baseQuery = array_filter([
           <?php foreach ($rows as $row): ?>
             <?php
               $role = strtolower((string)($row['actor_role'] ?? 'guest'));
+              if ($role === 'guest' && (!empty($row['admin_id']) || ($row['user_role'] ?? '') === 'admin')) {
+                  $role = 'admin';
+              }
               if (!isset($roleBadges[$role])) {
                   $role = 'guest';
               }
@@ -205,22 +218,31 @@ $baseQuery = array_filter([
               if ($targetType !== '') {
                   $targetText = ucfirst($targetType) . ($targetId > 0 ? ' #' . $targetId : '');
               } elseif (!empty($row['target'])) {
-                  $targetText = (string)$row['target'];
+                  $targetText = trim((string)$row['target']);
               } else {
-                  $targetText = '—';
+                  $targetText = '';
               }
               $detailsText = trim((string)($row['details'] ?? ''));
               if ($detailsText === '') {
-                  $detailsText = '—';
+                  $isDecline = in_array($actionKey, ['room_declined', 'listing_declined'], true);
+                  $declineReason = trim((string)($row['room_decline_reason'] ?? ''));
+                  $roomTitle = trim((string)($row['room_title'] ?? ''));
+                  if ($isDecline && $declineReason !== '') {
+                      $detailsText = $declineReason;
+                  } elseif ($roomTitle !== '') {
+                      $detailsText = $roomTitle;
+                  } elseif (preg_match('/^Listing #\d+\s*\((.+)\)$/s', (string)($row['target'] ?? ''), $match)) {
+                      $detailsText = trim($match[1]);
+                  }
               }
             ?>
             <tr>
-              <td><?= htmlspecialchars((string)$row['created_at'], ENT_QUOTES, 'UTF-8') ?></td>
-              <td><?= htmlspecialchars($who, ENT_QUOTES, 'UTF-8') ?></td>
-              <td><span class="badge <?= htmlspecialchars($roleBadges[$role], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($role, ENT_QUOTES, 'UTF-8') ?></span></td>
-              <td><?= htmlspecialchars($actionLabel, ENT_QUOTES, 'UTF-8') ?></td>
-              <td><?= htmlspecialchars($targetText, ENT_QUOTES, 'UTF-8') ?></td>
-              <td><?= htmlspecialchars($detailsText, ENT_QUOTES, 'UTF-8') ?></td>
+              <td data-label="Time"><?= htmlspecialchars(admin_format_datetime($row['created_at'] ?? null), ENT_QUOTES, 'UTF-8') ?></td>
+              <td data-label="Who"><?= htmlspecialchars($who, ENT_QUOTES, 'UTF-8') ?></td>
+              <td data-label="Role"><span class="badge <?= htmlspecialchars($roleBadges[$role], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($role, ENT_QUOTES, 'UTF-8') ?></span></td>
+              <td data-label="Action"><?= htmlspecialchars($actionLabel, ENT_QUOTES, 'UTF-8') ?></td>
+              <td data-label="Target"><?= $targetText !== '' ? htmlspecialchars($targetText, ENT_QUOTES, 'UTF-8') : '<span class="muted">—</span>' ?></td>
+              <td data-label="Details"><?= $detailsText !== '' ? htmlspecialchars($detailsText, ENT_QUOTES, 'UTF-8') : '<span class="muted">—</span>' ?></td>
             </tr>
           <?php endforeach; ?>
         </tbody>

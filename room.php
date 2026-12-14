@@ -6,6 +6,8 @@
 // ─────────────────────────────────────────────────────────────
 
 require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/includes/price.php';
+require_once __DIR__ . '/includes/availability.php';
 
 $pageTitle = 'Room not found';
 $pageSubtitle = '';
@@ -69,19 +71,6 @@ function room_icon(string $name, string $fallback = 'pin'): string
         $ids = array_flip($m[1] ?? []);
     }
     return icon(isset($ids[$name]) ? $name : $fallback);
-}
-
-/** Split a full name into [first name, last initial]. */
-function room_owner_name(string $full): array
-{
-    $name = trim($full);
-    if ($name === '') {
-        return ['[TODO]', ''];
-    }
-    $parts = preg_split('/\s+/', $name) ?: [$name];
-    $first = (string)$parts[0];
-    $initial = count($parts) > 1 ? mb_substr((string)end($parts), 0, 1) : '';
-    return [$first, $initial];
 }
 
 // ── Validate id (cast to int, must be ≥ 1) ──
@@ -206,48 +195,36 @@ if ($user && $pdo) {
     }
 }
 
-// ── Dates + availability ──
-// Existing availability query:
-//   overlap = existing.check_in < new_out AND existing.check_out > new_in
-//   counting pending + approved reservations; cancelled/others excluded.
+// ── Move-in date + availability (open-ended stays) ──
+// Shared rule in includes/availability.php: a booking conflicts with every
+// active (approved/checked_in) booking whose check_out is NULL or > S.
 $today = new DateTimeImmutable('today');
-$tomorrow = $today->modify('+1 day');
 
-$inRaw = trim((string)($_GET['check_in'] ?? ''));
-$outRaw = trim((string)($_GET['check_out'] ?? ''));
-$checkIn = room_parse_date($inRaw);
-$checkOut = room_parse_date($outRaw);
+$moveInRaw = trim((string)($_GET['move_in'] ?? $_GET['check_in'] ?? ''));
+$moveIn = room_parse_date($moveInRaw);
 $dateError = '';
 
-if ($inRaw !== '' || $outRaw !== '') {
-    if (!$checkIn || !$checkOut) {
-        $dateError = 'Enter valid check-in and check-out dates.';
-    } elseif ($checkIn < $today) {
-        $dateError = 'Check-in cannot be in the past.';
-    } elseif ($checkOut <= $checkIn) {
-        $dateError = 'Check-out must be after check-in.';
+if ($moveInRaw !== '') {
+    if (!$moveIn) {
+        $dateError = 'Enter a valid move-in date.';
+    } elseif ($moveIn < $today) {
+        $dateError = 'Move-in date cannot be in the past.';
+    } elseif ($moveIn > $today->modify('+12 months')) {
+        $dateError = 'Move-in date can be at most 12 months ahead.';
     }
 }
 
 $effIn = $today;
-$effOut = $tomorrow;
-if (!$dateError && $checkIn && $checkOut) {
-    $effIn = $checkIn;
-    $effOut = $checkOut;
+if (!$dateError && $moveIn) {
+    $effIn = $moveIn;
 }
 $effInStr = $effIn->format('Y-m-d');
-$effOutStr = $effOut->format('Y-m-d');
+$effInFormatted = format_stay_date($effInStr);
 
 $freeBeds = null;
 if ($pdo) {
     try {
-        $busy = $pdo->prepare(
-            "SELECT COALESCE(SUM(beds), 0) FROM reservations
-             WHERE room_id = ? AND status = 'approved'
-               AND check_in < ? AND check_out > ?"
-        );
-        $busy->execute([$id, $effOutStr, $effInStr]);
-        $freeBeds = max(0, $capacity - (int)$busy->fetchColumn());
+        $freeBeds = reservation_beds_free_from($pdo, $id, $capacity, $effInStr);
     } catch (Throwable $e) {
         error_log('availability query failed: ' . $e->getMessage());
         $freeBeds = null;
@@ -284,21 +261,12 @@ $roomType = trim((string)($room['room_type'] ?? $room['type'] ?? ''));
 $bathroom = trim((string)($room['bathroom'] ?? ''));
 
 $ownerName = trim((string)($room['owner_name'] ?? ''));
-[$ownerFirst, $ownerInitial] = room_owner_name($ownerName);
-$ownerShort = $ownerFirst . ($ownerInitial !== '' ? ' ' . $ownerInitial . '.' : '');
-$ownerDisplay = $ownerName !== '' ? $ownerName : '[TODO]';
+$ownerDisplay = $ownerName;
 
-// ── Price per bed per month ──
-$pricePerBed = null;
-if (is_numeric($room['price_per_bed_month'] ?? null)) {
-    $pricePerBed = (float)$room['price_per_bed_month'];
-} elseif (is_numeric($room['price_per_bed'] ?? null)) {
-    $pricePerBed = (float)$room['price_per_bed'];
-} elseif (is_numeric($room['price_per_month'] ?? null)) {
-    // price_per_month is the whole-room price → derive per-bed price
-    $pricePerBed = ((float)$room['price_per_month']) / $capacity;
-}
-$priceFormatted = $pricePerBed !== null ? number_format($pricePerBed, 2) : '[TODO]';
+// ── Price per bed per month (shared rule in includes/price.php) ──
+$pricePerBed = room_price_per_bed($room, $capacity);
+$priceFormatted = format_room_price($pricePerBed);
+$wholePrice = (float)($room['price_per_month'] ?? 0);
 
 // ── Booking modal state (flash + old values from reserve.php) ──
 $bookingFlash = $_SESSION['booking_flash'] ?? '';
@@ -319,17 +287,21 @@ $bookingStep = filter_var($_GET['step'] ?? 1, FILTER_VALIDATE_INT, [
 ]);
 $bookingStep = $bookingStep === false || $bookingStep === null ? 1 : (int)$bookingStep;
 
-$oldIn = isset($bookingOld['check_in']) && is_string($bookingOld['check_in'])
-    ? room_parse_date($bookingOld['check_in']) : null;
-$oldOut = isset($bookingOld['check_out']) && is_string($bookingOld['check_out'])
-    ? room_parse_date($bookingOld['check_out']) : null;
-$bookingCheckIn = $oldIn ? $oldIn->format('Y-m-d') : $effInStr;
-$bookingCheckOut = $oldOut ? $oldOut->format('Y-m-d') : $effOutStr;
-if ($bookingCheckIn < $today->format('Y-m-d')) {
-    $bookingCheckIn = $today->format('Y-m-d');
+$oldMoveInRaw = '';
+if (isset($bookingOld['move_in']) && is_string($bookingOld['move_in'])) {
+    $oldMoveInRaw = $bookingOld['move_in'];
+} elseif (isset($bookingOld['check_in']) && is_string($bookingOld['check_in'])) {
+    $oldMoveInRaw = $bookingOld['check_in'];
 }
-if ($bookingCheckOut <= $bookingCheckIn) {
-    $bookingCheckOut = (new DateTimeImmutable($bookingCheckIn))->modify('+1 day')->format('Y-m-d');
+$oldMoveIn = room_parse_date($oldMoveInRaw);
+$bookingMoveIn = $oldMoveIn ? $oldMoveIn->format('Y-m-d') : $effInStr;
+$todayStr = $today->format('Y-m-d');
+$maxMoveInStr = $today->modify('+12 months')->format('Y-m-d');
+if ($bookingMoveIn < $todayStr) {
+    $bookingMoveIn = $todayStr;
+}
+if ($bookingMoveIn > $maxMoveInStr) {
+    $bookingMoveIn = $maxMoveInStr;
 }
 
 $oldBeds = filter_var($bookingOld['beds'] ?? $beds, FILTER_VALIDATE_INT, [
@@ -344,29 +316,14 @@ if (mb_strlen($bookingNote) > 255) {
     $bookingNote = mb_substr($bookingNote, 0, 255);
 }
 
-$bookingNights = 0;
-if ($bookingCheckIn !== '' && $bookingCheckOut !== '') {
-    $bookingInDate = room_parse_date($bookingCheckIn);
-    $bookingOutDate = room_parse_date($bookingCheckOut);
-    if ($bookingInDate && $bookingOutDate && $bookingOutDate > $bookingInDate) {
-        $bookingNights = (int)$bookingInDate->diff($bookingOutDate)->days;
-    }
-}
-$bookingTotal = round((($pricePerBed ?? 0) * $bookingBeds * $bookingNights) / 30, 2);
-$bookingCheckInNext = (new DateTimeImmutable($bookingCheckIn))->modify('+1 day')->format('Y-m-d');
+$bookingMonthlyTotal = round(($pricePerBed ?? 0) * $bookingBeds, 2);
 
-// Beds free for the dates prefilled in the booking form (display only; the
-// server re-checks inside the transaction when the booking is submitted).
+// Beds free from the prefilled move-in date (display only; the server
+// re-checks inside the transaction when the booking is submitted).
 $bookingFreeBeds = null;
-if ($pdo && $bookingNights > 0) {
+if ($pdo) {
     try {
-        $bookingBusy = $pdo->prepare(
-            "SELECT COALESCE(SUM(beds), 0) FROM reservations
-             WHERE room_id = ? AND status = 'approved'
-               AND check_in < ? AND check_out > ?"
-        );
-        $bookingBusy->execute([$id, $bookingCheckOut, $bookingCheckIn]);
-        $bookingFreeBeds = max(0, $capacity - (int)$bookingBusy->fetchColumn());
+        $bookingFreeBeds = reservation_beds_free_from($pdo, $id, $capacity, $bookingMoveIn);
     } catch (Throwable $e) {
         error_log('room booking availability failed: ' . $e->getMessage());
     }
@@ -389,13 +346,17 @@ require_once __DIR__ . '/includes/header.php';
   <!-- ── TITLE ROW ── -->
   <header class="room-title-row">
     <h1><?= h($roomTitle) ?></h1>
-    <p class="room-address">
-      <?= icon('pin') ?>
-      <span><?= $address !== '' ? h($address) : '[TODO]' ?></span>
-      <?php if ($walkToCampus !== null): ?>
-        <span class="room-walk"><?= icon('walk') ?>Walk to campus: <?= h($walkToCampus) ?></span>
-      <?php endif; ?>
-    </p>
+    <?php if ($address !== '' || $walkToCampus !== null): ?>
+      <p class="room-address">
+        <?php if ($address !== ''): ?>
+          <?= icon('pin') ?>
+          <span><?= h($address) ?></span>
+        <?php endif; ?>
+        <?php if ($walkToCampus !== null): ?>
+          <span class="room-walk"><?= icon('walk') ?>Walk to campus: <?= h($walkToCampus) ?></span>
+        <?php endif; ?>
+      </p>
+    <?php endif; ?>
   </header>
 
   <div class="room-layout">
@@ -440,39 +401,99 @@ require_once __DIR__ . '/includes/header.php';
         <?php endif; ?>
       </section>
 
-      <!-- b. Quick facts -->
-      <section class="room-card card room-facts-card" aria-label="Quick facts">
-        <h2 class="room-card-title">Quick facts</h2>
-        <ul class="room-facts">
-          <li><?= icon('capacity') ?><span><strong><?= $capacity ?></strong> <?= $capacity === 1 ? 'bed' : 'beds' ?></span></li>
-          <li><?= icon('rooms') ?><span><?= $roomType !== '' ? h($roomType) : '[TODO]' ?></span></li>
-          <li><?= icon('bath') ?><span><?= $bathroom !== '' ? h($bathroom) : '[TODO]' ?></span></li>
-          <li><?= icon('users') ?><span><?= h($ownerShort) ?></span></li>
-        </ul>
-      </section>
+      <!-- b. Room detail tabs (all panels shown stacked when JS is off) -->
+      <div class="room-tabs" data-room-tabs>
+        <div class="room-tablist" role="tablist" aria-label="Room details">
+          <button type="button" class="room-tab" role="tab" id="tab-overview"
+                  aria-controls="panel-overview" aria-selected="true" tabindex="0"
+                  data-tab="overview"><?= icon('overview') ?><span>Overview</span></button>
+          <button type="button" class="room-tab" role="tab" id="tab-amenities"
+                  aria-controls="panel-amenities" aria-selected="false" tabindex="-1"
+                  data-tab="amenities"><?= icon('furnished') ?><span>Amenities</span></button>
+          <button type="button" class="room-tab" role="tab" id="tab-location"
+                  aria-controls="panel-location" aria-selected="false" tabindex="-1"
+                  data-tab="location"><?= icon('pin') ?><span>Location &amp; nearby</span></button>
+        </div>
 
-      <!-- c. Amenities -->
-      <?php if ($amenitiesAvailable && (count($amenities) > 0 || $otherAmenities !== '')): ?>
-        <section class="room-card card room-amenities" aria-label="Amenities">
-          <h2 class="room-card-title">Amenities</h2>
-          <ul class="room-chips">
-            <?php foreach ($amenities as $amenity): ?>
-              <li class="room-chip">
-                <?= room_icon((string)($amenity['icon'] ?? ''), 'approve') ?>
-                <span><?= h((string)($amenity['label'] ?? '')) ?></span>
-              </li>
-            <?php endforeach; ?>
-          </ul>
-          <?php if ($otherAmenities !== ''): ?>
-            <p class="room-other-amenities"><?= h($otherAmenities) ?></p>
+        <!-- Overview: description first, then key facts -->
+        <section class="room-tabpanel" role="tabpanel" id="panel-overview"
+                 aria-labelledby="tab-overview" data-tabpanel="overview" tabindex="0">
+      <!-- About this place (directly under the gallery) -->
+      <?php if (trim($description) !== ''): ?>
+        <section class="room-description card" aria-label="About this place">
+          <h2>About this place</h2>
+          <div class="room-description-text<?= $readMore ? ' is-collapsed' : '' ?>" data-readmore-text>
+            <?= nl2br(h($description)) ?>
+          </div>
+          <?php if ($readMore): ?>
+            <button type="button" class="room-readmore" data-readmore-toggle aria-expanded="false">Read more</button>
           <?php endif; ?>
         </section>
       <?php endif; ?>
 
-      <!-- d. Nearby -->
-      <?php if ($nearbyAvailable && count($nearby) > 0): ?>
-        <section class="room-card card room-nearby" aria-label="Nearby">
-          <h2 class="room-card-title">Nearby</h2>
+      <!-- c. Quick facts -->
+      <section class="room-card card room-facts-card" aria-label="Quick facts">
+        <h2 class="room-card-title">Quick facts</h2>
+        <ul class="room-facts">
+          <li><?= icon('capacity') ?><span><strong><?= $capacity ?></strong> <?= $capacity === 1 ? 'bed' : 'beds' ?></span></li>
+          <?php if ($roomType !== ''): ?>
+            <li><?= icon('rooms') ?><span><?= h($roomType) ?></span></li>
+          <?php endif; ?>
+          <?php if ($bathroom !== ''): ?>
+            <li><?= icon('bath') ?><span><?= h($bathroom) ?></span></li>
+          <?php endif; ?>
+        </ul>
+      </section>
+        </section><!-- /panel-overview -->
+
+        <!-- Amenities -->
+        <section class="room-tabpanel" role="tabpanel" id="panel-amenities"
+                 aria-labelledby="tab-amenities" data-tabpanel="amenities" tabindex="0">
+          <section class="room-card card room-amenities" aria-label="Amenities">
+            <h2 class="room-card-title">Amenities</h2>
+            <?php if (count($amenities) > 0 || $otherAmenities !== ''): ?>
+              <?php if (count($amenities) > 0): ?>
+                <ul class="room-chips">
+                  <?php foreach ($amenities as $amenity): ?>
+                    <li class="room-chip">
+                      <?= room_icon((string)($amenity['icon'] ?? ''), 'approve') ?>
+                      <span><?= h((string)($amenity['label'] ?? '')) ?></span>
+                    </li>
+                  <?php endforeach; ?>
+                </ul>
+              <?php endif; ?>
+              <?php if ($otherAmenities !== ''): ?>
+                <p class="room-other-amenities"><?= h($otherAmenities) ?></p>
+              <?php endif; ?>
+            <?php else: ?>
+              <p class="room-tab-empty">No amenities listed yet</p>
+            <?php endif; ?>
+          </section>
+        </section><!-- /panel-amenities -->
+
+        <!-- Location & nearby: address, map, then nearby places -->
+        <section class="room-tabpanel" role="tabpanel" id="panel-location"
+                 aria-labelledby="tab-location" data-tabpanel="location" tabindex="0">
+          <?php if ($address !== '' || $hasCoords): ?>
+            <section class="room-card card room-location" aria-label="Location">
+              <h2 class="room-card-title">Location</h2>
+              <?php if ($address !== ''): ?>
+                <p class="room-location-address"><?= icon('pin') ?><span><?= h($address) ?></span></p>
+              <?php endif; ?>
+              <?php if ($hasCoords): ?>
+                <div class="map-box" id="room-map"
+                     data-lat="<?= h($roomLatStr) ?>"
+                     data-lng="<?= h($roomLngStr) ?>"
+                     aria-label="Room location map"></div>
+                <p class="room-map-links"><a href="<?= h($osmUrl) ?>" target="_blank" rel="noopener noreferrer">Open in OpenStreetMap</a></p>
+                <p class="room-map-attrib">&copy; OpenStreetMap contributors</p>
+              <?php endif; ?>
+            </section>
+          <?php endif; ?>
+
+          <?php if ($nearbyAvailable && count($nearby) > 0): ?>
+            <section class="room-card card room-nearby" aria-label="Nearby">
+              <h2 class="room-card-title">Nearby</h2>
           <?php
           $nearbyCategoryMeta = [
               'grocery'     => ['label' => 'Grocery', 'icon' => 'store'],
@@ -511,32 +532,39 @@ require_once __DIR__ . '/includes/header.php';
                 <?php endforeach; ?>
               </ul>
             </div>
-          <?php endforeach; ?>
-        </section>
-      <?php endif; ?>
+              <?php endforeach; ?>
+            </section>
+          <?php endif; ?>
+
+          <?php if ($address === '' && !$hasCoords && !($nearbyAvailable && count($nearby) > 0)): ?>
+            <p class="room-tab-empty">No location listed yet.</p>
+          <?php endif; ?>
+        </section><!-- /panel-location -->
+      </div><!-- /.room-tabs -->
 
     </div>
 
     <!-- ══════════ RIGHT COLUMN ══════════ -->
     <aside class="room-side">
 
-      <!-- Sticky card -->
-      <div class="room-pricing card">
-        <!-- a. Price per bed per month -->
-        <p class="room-price"><strong><?= h($priceFormatted) ?></strong><span class="room-price-unit"> PHP / bed / month</span></p>
+      <!-- Sticky booking card -->
+      <div class="room-pricing card" id="booking">
+        <!-- a. Price per bed per month + whole-room price -->
+        <p class="room-price"><strong><?= h($priceFormatted) ?></strong><?php if ($pricePerBed !== null): ?><span class="room-price-unit"> / bed / month</span><?php endif; ?></p>
+        <?php if ($wholePrice > 0): ?>
+          <p class="room-price-room"><?= h(format_room_price($wholePrice)) ?> per room</p>
+        <?php endif; ?>
 
-        <!-- b. Dates + beds + availability -->
-        <form class="room-dates" method="get" action="room.php">
+        <!-- b. Move-in date + beds (availability updates live) -->
+        <form class="room-dates" id="roomBookingForm" method="get" action="room.php"
+              data-room-id="<?= $id ?>" data-capacity="<?= $capacity ?>"
+              data-price="<?= h((string)($pricePerBed ?? 0)) ?>" data-today="<?= h($today->format('Y-m-d')) ?>"
+              data-max-move-in="<?= h($maxMoveInStr) ?>">
           <input type="hidden" name="id" value="<?= $id ?>">
           <div class="room-field">
-            <label for="room-check-in">Check-in</label>
-            <input type="date" id="room-check-in" name="check_in" value="<?= h($effInStr) ?>"
-                   min="<?= h($today->format('Y-m-d')) ?>" required>
-          </div>
-          <div class="room-field">
-            <label for="room-check-out">Check-out</label>
-            <input type="date" id="room-check-out" name="check_out" value="<?= h($effOutStr) ?>"
-                   min="<?= h($effIn->modify('+1 day')->format('Y-m-d')) ?>" required>
+            <label for="room-move-in">Move-in date</label>
+            <input type="date" id="room-move-in" name="move_in" value="<?= h($effInStr) ?>"
+                   min="<?= h($today->format('Y-m-d')) ?>" max="<?= h($maxMoveInStr) ?>" required>
           </div>
           <div class="room-field room-field-beds">
             <label for="room-beds">Beds</label>
@@ -550,23 +578,21 @@ require_once __DIR__ . '/includes/header.php';
               <?php endif; ?>
             </select>
           </div>
-          <button type="submit" class="btn btn-soft room-check-btn">Check availability</button>
         </form>
 
-        <?php if ($dateError !== ''): ?>
-          <p class="room-error"><?= h($dateError) ?></p>
-        <?php endif; ?>
+        <p class="room-error" data-card-error role="alert"><?= h($dateError !== '' ? $dateError : ($freeBeds !== null && $freeBeds <= 0 ? 'No beds are free from that move-in date.' : '')) ?></p>
 
-        <p class="room-availability" role="status">
+        <p class="room-availability" role="status" data-card-availability>
           <?php if ($freeBeds !== null): ?>
-            <strong><?= $freeBeds ?></strong> of <strong><?= $capacity ?></strong> beds free for these dates
+            <strong><?= $freeBeds ?></strong> of <strong><?= $capacity ?></strong> beds free from <strong><?= h($effInFormatted) ?></strong>
           <?php else: ?>
             Beds availability couldn't be checked right now.
           <?php endif; ?>
         </p>
-        <?php if ($freeBeds !== null && $freeBeds <= 0): ?>
-          <p class="room-error">No beds are free for those dates.</p>
-        <?php endif; ?>
+
+        <p class="room-price-estimate" data-card-estimate>
+          <?= $beds ?> <?= $beds === 1 ? 'bed' : 'beds' ?> x <?= h($priceFormatted) ?> / month, paid to the owner directly
+        </p>
 
         <!-- c. Book this room -->
         <?php if ($isOwner): ?>
@@ -578,51 +604,14 @@ require_once __DIR__ . '/includes/header.php';
         <?php endif; ?>
 
         <!-- d. Listed by -->
-        <p class="room-owner"><?= icon('users') ?><span>Listed by <strong><?= h($ownerDisplay) ?></strong></span></p>
+        <?php if ($ownerDisplay !== ''): ?>
+          <p class="room-owner"><?= icon('users') ?><span>Listed by <strong><?= h($ownerDisplay) ?></strong></span></p>
+        <?php endif; ?>
       </div>
-
-      <!-- e. Location card -->
-      <section class="room-location card" aria-label="Location">
-        <h2 class="room-card-title">Location</h2>
-        <?php if ($hasCoords): ?>
-          <div class="map-box" id="room-map"
-               data-lat="<?= h($roomLatStr) ?>"
-               data-lng="<?= h($roomLngStr) ?>"
-               aria-label="Room location map"></div>
-        <?php endif; ?>
-        <p class="room-location-address"><?= icon('pin') ?><span><?= $address !== '' ? h($address) : '[TODO]' ?></span></p>
-        <?php if ($hasCoords): ?>
-          <p class="room-map-links"><a href="<?= h($osmUrl) ?>" target="_blank" rel="noopener noreferrer">Open in OpenStreetMap</a></p>
-          <p class="room-map-attrib">&copy; OpenStreetMap contributors</p>
-        <?php endif; ?>
-      </section>
 
     </aside>
   </div>
 
-  <!-- ══════════ FULL-WIDTH DESCRIPTION ══════════ -->
-  <section class="room-description card" aria-label="About this place">
-    <h2>About this place</h2>
-    <div class="room-description-text<?= $readMore ? ' is-collapsed' : '' ?>" data-readmore-text>
-      <?= nl2br(h($description)) ?>
-    </div>
-    <?php if ($readMore): ?>
-      <button type="button" class="room-readmore" data-readmore-toggle aria-expanded="false">Read more</button>
-    <?php endif; ?>
-  </section>
-
-</div>
-
-<!-- Mobile fixed bottom bar: price + Book this room -->
-<div class="room-mobile-bar" role="region" aria-label="Booking">
-  <span class="room-mobile-price"><strong><?= h($priceFormatted) ?></strong> PHP / bed / month</span>
-  <?php if ($isOwner): ?>
-    <span class="room-owner-note">This is your listing</span>
-  <?php elseif ($user): ?>
-    <a class="btn btn-primary" href="/room.php?id=<?= $id ?>&amp;book=1&amp;step=1" data-book-open>Book this room</a>
-  <?php else: ?>
-    <a class="btn btn-primary" href="<?= h($loginBookUrl) ?>">Book this room</a>
-  <?php endif; ?>
 </div>
 
 <!-- ══════════ BOOKING MODAL (3 steps; posts to reserve.php) ══════════ -->
@@ -637,13 +626,13 @@ require_once __DIR__ . '/includes/header.php';
     <header class="booking-head">
       <div>
         <h2 id="bookingTitle">Book this room</h2>
-        <p class="booking-room"><?= h($roomTitle) ?><span>PHP <?= h($priceFormatted) ?> / bed / month</span></p>
+        <p class="booking-room"><?= h($roomTitle) ?><span><?= h($priceFormatted) ?><?= $pricePerBed !== null ? ' / bed / month' : '' ?></span></p>
       </div>
       <a class="booking-close" href="/room.php?id=<?= $id ?>" data-book-close aria-label="Close booking dialog">&times;</a>
     </header>
 
     <ol class="booking-steps" data-book-progress>
-      <li class="is-active" data-step-dot="1"><span>1</span> Dates</li>
+      <li class="is-active" data-step-dot="1"><span>1</span> Move-in</li>
       <li data-step-dot="2"><span>2</span> Details</li>
       <li data-step-dot="3"><span>3</span> Confirm</li>
     </ol>
@@ -653,20 +642,13 @@ require_once __DIR__ . '/includes/header.php';
       <p class="booking-flash <?= $bookingFlashType === 'ok' ? 'is-ok' : 'is-err' ?>" role="alert"><?= h($bookingFlash) ?></p>
     <?php endif; ?>
 
-    <!-- Step 1: dates -->
+    <!-- Step 1: move-in date + beds (prefilled from the booking card) -->
     <section class="booking-step is-current" data-step="1" aria-labelledby="bookingStep1">
-      <h3 class="booking-step-title" id="bookingStep1">Dates</h3>
-      <div class="booking-row">
-        <div class="booking-field">
-          <label for="book-check-in">Check-in</label>
-          <input type="date" id="book-check-in" name="check_in" value="<?= h($bookingCheckIn) ?>"
-                 min="<?= h($today->format('Y-m-d')) ?>" required>
-        </div>
-        <div class="booking-field">
-          <label for="book-check-out">Check-out</label>
-          <input type="date" id="book-check-out" name="check_out" value="<?= h($bookingCheckOut) ?>"
-                 min="<?= h($bookingCheckInNext) ?>" required>
-        </div>
+      <h3 class="booking-step-title" id="bookingStep1">Move-in date</h3>
+      <div class="booking-field">
+        <label for="book-move-in">Move-in date</label>
+        <input type="date" id="book-move-in" name="move_in" value="<?= h($bookingMoveIn) ?>"
+               min="<?= h($todayStr) ?>" max="<?= h($maxMoveInStr) ?>" required>
       </div>
       <div class="booking-field booking-field-beds">
         <label for="book-beds">Beds</label>
@@ -676,11 +658,12 @@ require_once __DIR__ . '/includes/header.php';
           <?php endfor; ?>
         </select>
       </div>
+
       <p class="booking-available" data-book-available role="status">
         <?php if ($bookingFreeBeds !== null): ?>
-          <strong><?= $bookingFreeBeds ?></strong> of <strong><?= $capacity ?></strong> beds free for these dates
+          <strong><?= $bookingFreeBeds ?></strong> of <strong><?= $capacity ?></strong> beds free from <strong><?= h(format_stay_date($bookingMoveIn)) ?></strong>
         <?php else: ?>
-          Choose dates to see how many beds are free.
+          Choose a move-in date to see how many beds are free.
         <?php endif; ?>
       </p>
       <p class="booking-error" data-book-error="1" role="alert"></p>
@@ -721,13 +704,13 @@ require_once __DIR__ . '/includes/header.php';
       <h3 class="booking-step-title" id="bookingStep3">Confirm</h3>
       <dl class="booking-summary">
         <div><dt>Room</dt><dd><?= h($roomTitle) ?></dd></div>
-        <div><dt>Dates</dt><dd data-summary-dates><?= h($bookingCheckIn) ?> &rarr; <?= h($bookingCheckOut) ?></dd></div>
-        <div><dt>Nights</dt><dd data-summary-nights><?= (int)$bookingNights ?></dd></div>
+        <div><dt>Move-in date</dt><dd data-summary-move-in><?= h(format_stay_date($bookingMoveIn)) ?></dd></div>
         <div><dt>Beds</dt><dd data-summary-beds><?= (int)$bookingBeds ?></dd></div>
-        <div><dt>Estimated total</dt><dd>PHP <span data-summary-total><?= h(number_format($bookingTotal, 2)) ?></span></dd></div>
+        <div><dt>Monthly price per bed</dt><dd data-summary-monthly><?= h($priceFormatted) ?> / bed / month</dd></div>
         <div><dt>Phone</dt><dd data-summary-phone><?= h($bookingPhone) ?></dd></div>
         <div><dt>Note</dt><dd data-summary-note><?= h($bookingNote !== '' ? $bookingNote : 'None') ?></dd></div>
       </dl>
+      <p class="booking-open-note">Your booking stays open until you tell the owner you are leaving.</p>
       <label class="booking-agree">
         <input type="checkbox" name="agree" value="1" required>
         <span>I agree to the house rules.</span>
@@ -740,6 +723,8 @@ require_once __DIR__ . '/includes/header.php';
     </section>
   </form>
 </dialog>
+
+<script src="/tabs.js"></script>
 
 <!-- Small vanilla-JS: photo carousel (arrows, keys, swipe, thumbnails) + read-more -->
 <script>
@@ -895,47 +880,47 @@ require_once __DIR__ . '/includes/header.php';
     var live = form.querySelector('[data-book-live]');
     var availText = form.querySelector('[data-book-available]');
     var noteCount = form.querySelector('[data-note-count]');
-    var checkIn = form.querySelector('#book-check-in');
-    var checkOut = form.querySelector('#book-check-out');
+    var moveIn = form.querySelector('#book-move-in');
     var bedsSel = form.querySelector('#book-beds');
     var phone = form.querySelector('#book-phone');
     var note = form.querySelector('#book-note');
     var agree = form.querySelector('input[name="agree"]');
     var nextButtons = Array.prototype.slice.call(form.querySelectorAll('[data-book-next]'));
+    var cardForm = document.getElementById('roomBookingForm');
     var current = 1;
     var availToken = 0;
 
     form.classList.add('is-enhanced'); // without JS all three steps stay visible
     form.noValidate = true; // JS checks every step; native checks would target hidden fields
 
-    function addDays(dateStr, days) {
-      var p = dateStr.split('-');
-      var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
-      d.setUTCDate(d.getUTCDate() + days);
-      return d.toISOString().slice(0, 10);
-    }
-    function nightsBetween(a, b) {
-      var p1 = a.split('-');
-      var p2 = b.split('-');
-      return Math.round((Date.UTC(+p2[0], +p2[1] - 1, +p2[2])
-        - Date.UTC(+p1[0], +p1[1] - 1, +p1[2])) / 86400000);
-    }
     function money(n) {
       return (Math.round(n * 100) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    }
+    function formatDate(dateStr) {
+      // "Dec 14, 2026" — same format the server shows.
+      if (!dateStr) return '—';
+      var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      var p = dateStr.split('-');
+      return months[+p[1] - 1] + ' ' + (+p[2]) + ', ' + p[0];
+    }
+    function addMonths(dateStr, months) {
+      var p = dateStr.split('-');
+      var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
+      d.setUTCMonth(d.getUTCMonth() + months);
+      return d.toISOString().slice(0, 10);
     }
     function setError(step, message) {
       var box = form.querySelector('[data-book-error="' + step + '"]');
       if (box) box.textContent = message || '';
     }
     function dateCheck() {
-      var ci = checkIn.value;
-      var co = checkOut.value;
-      if (!ci || !co) return { ok: false, message: 'Choose a check-in and check-out date.' };
-      if (ci < todayStr) return { ok: false, message: 'Check-in cannot be in the past.' };
-      if (co <= ci) return { ok: false, message: 'Check-out must be after check-in.' };
-      var nights = nightsBetween(ci, co);
-      if (nights < 1 || nights > 365) return { ok: false, message: 'Stays are limited to 365 nights.' };
-      return { ok: true, nights: nights };
+      var mi = moveIn.value;
+      if (!mi) return { ok: false, message: 'Choose a move-in date.' };
+      if (mi < todayStr) return { ok: false, message: 'Move-in date cannot be in the past.' };
+      if (todayStr && mi > addMonths(todayStr, 12)) {
+        return { ok: false, message: 'Move-in date can be at most 12 months ahead.' };
+      }
+      return { ok: true };
     }
     function stepOneValid() {
       var dates = dateCheck();
@@ -984,19 +969,31 @@ require_once __DIR__ . '/includes/header.php';
       return true;
     }
     function updateSummary() {
-      var dates = dateCheck();
-      var nights = dates.ok ? dates.nights : 0;
       var beds = parseInt(bedsSel.value, 10) || 0;
       var put = function (key, text) {
         var el = form.querySelector('[data-summary-' + key + ']');
         if (el) el.textContent = text;
       };
-      put('dates', (checkIn.value || '—') + ' → ' + (checkOut.value || '—'));
-      put('nights', String(nights));
+      put('move-in', formatDate(moveIn.value));
       put('beds', String(beds));
-      put('total', money(pricePerBed * beds * nights / 30));
+      put('monthly', pricePerBed > 0 ? '₱' + money(pricePerBed) + ' / bed / month' : 'Price not set');
       put('phone', (phone.value || '').trim() || '—');
       put('note', (note.value || '').trim() || 'None');
+    }
+    function syncFromCard() {
+      // Step 1 is prefilled from the booking card on open, so the guest
+      // never has to re-type the move-in date or beds (they can still edit).
+      if (cardForm) {
+        var cardMoveIn = cardForm.querySelector('#room-move-in');
+        var cardBeds = cardForm.querySelector('#room-beds');
+        if (cardMoveIn && cardMoveIn.value) moveIn.value = cardMoveIn.value;
+        if (cardBeds && cardBeds.value) {
+          var wanted = parseInt(cardBeds.value, 10);
+          if (wanted >= 1 && wanted <= capacity) bedsSel.value = String(wanted);
+        }
+      }
+      if (!moveIn.value) moveIn.value = todayStr;
+      refreshNextState();
     }
     function setStep(step, focus) {
       current = Math.max(1, Math.min(3, step));
@@ -1011,7 +1008,7 @@ require_once __DIR__ . '/includes/header.php';
       if (current === 3) updateSummary();
       if (live) {
         live.textContent = 'Step ' + current + ' of 3: '
-          + (current === 1 ? 'Dates' : current === 2 ? 'Details' : 'Confirm');
+          + (current === 1 ? 'Move-in' : current === 2 ? 'Details' : 'Confirm');
       }
       if (focus) {
         var first = steps[current - 1].querySelector('input:not([type="hidden"]), select, textarea');
@@ -1020,18 +1017,16 @@ require_once __DIR__ . '/includes/header.php';
     }
     function refreshAvailability() {
       if (!availText) return;
-      var ci = checkIn.value;
-      var co = checkOut.value;
-      if (!ci || !co || ci < todayStr || co <= ci) {
-        availText.textContent = 'Choose dates to see how many beds are free.';
+      var mi = moveIn.value;
+      if (!mi || (todayStr && mi < todayStr)) {
+        availText.textContent = 'Choose a move-in date to see how many beds are free.';
         return;
       }
       var token = ++availToken;
       availText.textContent = 'Checking beds…';
       var query = new URLSearchParams({
         room_id: form.dataset.roomId,
-        check_in: ci,
-        check_out: co
+        move_in: mi
       });
       fetch('/availability.php?' + query.toString(), { headers: { Accept: 'application/json' } })
         .then(function (response) {
@@ -1047,7 +1042,7 @@ require_once __DIR__ . '/includes/header.php';
             availText.textContent = 'Beds free could not be checked right now.';
             return;
           }
-          availText.textContent = free + ' of ' + capacity + ' beds free for these dates';
+          availText.textContent = free + ' of ' + capacity + ' beds free from ' + formatDate(mi);
           var wanted = parseInt(bedsSel.value, 10) || 1;
           if (free < wanted) {
             availText.textContent += ' — only ' + free + ' free for the beds you chose.';
@@ -1067,6 +1062,7 @@ require_once __DIR__ . '/includes/header.php';
         dialog.setAttribute('open', '');
       }
       setStep(step || 1, true);
+      syncFromCard();
       refreshAvailability();
       refreshNextState();
     }
@@ -1110,20 +1106,7 @@ require_once __DIR__ . '/includes/header.php';
       }
     });
 
-    checkIn.addEventListener('change', function () {
-      if (checkIn.value) {
-        var next = addDays(checkIn.value, 1);
-        checkOut.min = next;
-        if (!checkOut.value || checkOut.value <= checkIn.value) {
-          checkOut.value = next;
-        }
-      }
-      setError(1, '');
-      refreshAvailability();
-      refreshNextState();
-      updateSummary();
-    });
-    checkOut.addEventListener('change', function () {
+    moveIn.addEventListener('change', function () {
       setError(1, '');
       refreshAvailability();
       refreshNextState();
@@ -1147,6 +1130,111 @@ require_once __DIR__ . '/includes/header.php';
     }
     refreshNextState();
   })();
+
+  // ── Booking card: live availability, no "Check availability" button ──
+  (function () {
+    var cardForm = document.getElementById('roomBookingForm');
+    if (!cardForm) return;
+    var cardMoveIn = document.getElementById('room-move-in');
+    var cardBeds = document.getElementById('room-beds');
+    var avail = document.querySelector('[data-card-availability]');
+    var estimate = document.querySelector('[data-card-estimate]');
+    var errorBox = document.querySelector('[data-card-error]');
+    var capacity = parseInt(cardForm.dataset.capacity, 10) || 1;
+    var pricePerBed = parseFloat(cardForm.dataset.price) || 0;
+    var todayStr = cardForm.dataset.today || '';
+    var token = 0;
+
+    function formatDate(dateStr) {
+      if (!dateStr) return '—';
+      var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      var p = dateStr.split('-');
+      return months[+p[1] - 1] + ' ' + (+p[2]) + ', ' + p[0];
+    }
+    function addMonths(dateStr, months) {
+      var p = dateStr.split('-');
+      var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
+      d.setUTCMonth(d.getUTCMonth() + months);
+      return d.toISOString().slice(0, 10);
+    }
+    function money(n) {
+      return (Math.round(n * 100) / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    }
+    function dateProblem() {
+      if (!cardMoveIn.value) return 'Choose a move-in date.';
+      if (cardMoveIn.value < todayStr) return 'Move-in date cannot be in the past.';
+      if (todayStr && cardMoveIn.value > addMonths(todayStr, 12)) {
+        return 'Move-in date can be at most 12 months ahead.';
+      }
+      return '';
+    }
+    function setError(message) {
+      if (errorBox) errorBox.textContent = message || '';
+    }
+    function updateEstimate() {
+      if (!estimate) return;
+      var wanted = parseInt(cardBeds.value, 10) || 1;
+      var price = pricePerBed > 0 ? '₱' + money(pricePerBed) : 'the monthly price';
+      estimate.textContent = wanted + (wanted === 1 ? ' bed' : ' beds')
+        + ' x ' + price + ' / month, paid to the owner directly';
+    }
+    function refresh() {
+      cardMoveIn.min = todayStr;
+      if (cardMoveIn.value && cardMoveIn.value < todayStr) cardMoveIn.value = todayStr;
+      updateEstimate();
+      var problem = dateProblem();
+      setError(problem);
+      if (!avail) return;
+      if (problem) {
+        avail.textContent = 'Choose a move-in date to see how many beds are free.';
+        return;
+      }
+      var current = ++token;
+      avail.textContent = 'Checking beds…';
+      var query = new URLSearchParams({
+        room_id: cardForm.dataset.roomId,
+        move_in: cardMoveIn.value
+      });
+      fetch('/availability.php?' + query.toString(), { headers: { Accept: 'application/json' } })
+        .then(function (response) {
+          return response.json().then(function (data) {
+            if (!response.ok) throw new Error((data && data.error) || 'unavailable');
+            return data;
+          });
+        })
+        .then(function (data) {
+          if (current !== token) return;
+          var free = parseInt(data.beds_free, 10);
+          if (isNaN(free)) {
+            avail.textContent = 'Beds free could not be checked right now.';
+            return;
+          }
+          avail.textContent = free + ' of ' + capacity + ' beds free from ' + formatDate(cardMoveIn.value);
+          if (free <= 0) {
+            setError('No beds are free from that move-in date.');
+            return;
+          }
+          var wanted = parseInt(cardBeds.value, 10) || 1;
+          if (free < wanted) {
+            avail.textContent += ' — only ' + free + ' free for the beds you chose.';
+          }
+        })
+        .catch(function () {
+          if (current === token) avail.textContent = 'Beds free could not be checked right now.';
+        });
+    }
+    [cardMoveIn, cardBeds].forEach(function (field) {
+      if (field) field.addEventListener('change', refresh);
+    });
+    cardForm.addEventListener('submit', function (event) {
+      var problem = dateProblem();
+      if (problem) {
+        event.preventDefault();
+        setError(problem);
+        if (cardMoveIn) cardMoveIn.focus();
+      }
+    });
+  })();
 })();
 </script>
 
@@ -1157,17 +1245,37 @@ require_once __DIR__ . '/includes/header.php';
 (function () {
   'use strict';
   var mapEl = document.getElementById('room-map');
-  if (!mapEl || typeof L === 'undefined') return;
+  if (!mapEl) return;
   var lat = parseFloat(mapEl.getAttribute('data-lat'));
   var lng = parseFloat(mapEl.getAttribute('data-lng'));
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
 
-  var map = L.map(mapEl, { scrollWheelZoom: false }).setView([lat, lng], 16);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19,
-    attribution: '&copy; OpenStreetMap contributors'
-  }).addTo(map);
-  L.marker([lat, lng], { draggable: false }).addTo(map);
+  var map = null;
+
+  // Created on first show of the Location tab (a hidden container would
+  // size the map to 0 and render gray); invalidateSize() after showing.
+  function showLocation() {
+    if (typeof L === 'undefined') return;
+    if (!map) {
+      map = L.map(mapEl, { scrollWheelZoom: false }).setView([lat, lng], 16);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors'
+      }).addTo(map);
+      L.marker([lat, lng], { draggable: false }).addTo(map);
+    }
+    // The panel just became visible: let Leaflet measure its real size.
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(function () { map.invalidateSize(); });
+    } else {
+      setTimeout(function () { map.invalidateSize(); }, 0);
+    }
+  }
+
+  window.roomMapShowLocation = showLocation;
+  // The tabs script runs first and may already have asked for the location
+  // (e.g. the page was loaded with #location): show the map now.
+  if (window.__roomLocationWanted) showLocation();
 })();
 </script>
 <?php endif; ?>

@@ -43,7 +43,7 @@ $badgeClasses = [
 <?php elseif (empty($rows)): ?>
   <div class="card"><p>No activity recorded yet.</p></div>
 <?php else: ?>
-  <div class="card">
+  <div class="card table-card">
    <div class="table-wrap">
     <table>
       <thead>
@@ -61,10 +61,10 @@ $badgeClasses = [
             $badgeClass = $badgeClasses[$action] ?? 'b-maintenance';
           ?>
           <tr>
-            <td><?= htmlspecialchars((string)$row['created_at'], ENT_QUOTES, 'UTF-8') ?></td>
-            <td><?= htmlspecialchars((string)$row['admin_email'], ENT_QUOTES, 'UTF-8') ?></td>
-            <td><span class="badge <?= htmlspecialchars($badgeClass, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($action, ENT_QUOTES, 'UTF-8') ?></span></td>
-            <td><?= htmlspecialchars((string)($row['target'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td>
+            <td data-label="When"><?= htmlspecialchars(admin_format_datetime($row['created_at'] ?? null), ENT_QUOTES, 'UTF-8') ?></td>
+            <td data-label="Admin"><?= htmlspecialchars((string)$row['admin_email'], ENT_QUOTES, 'UTF-8') ?></td>
+            <td data-label="Action"><span class="badge <?= htmlspecialchars($badgeClass, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($action, ENT_QUOTES, 'UTF-8') ?></span></td>
+            <td data-label="Details"><?= htmlspecialchars((string)($row['target'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td>
           </tr>
         <?php endforeach; ?>
       </tbody>

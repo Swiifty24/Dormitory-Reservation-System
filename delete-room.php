@@ -75,12 +75,12 @@ try {
 
     $active = $pdo->prepare(
         "SELECT COUNT(*) FROM reservations
-         WHERE room_id = ? AND status = 'approved' AND check_out >= CURDATE()"
+         WHERE room_id = ? AND status = 'approved' AND COALESCE(check_out, '9999-12-31') >= CURDATE()"
     );
     $active->execute([$roomId]);
     if ((int)$active->fetchColumn() > 0) {
         $pdo->rollBack();
-        delete_room_flash('This room still has approved bookings. Wait until they check out before deleting it.');
+        delete_room_flash('This room still has approved bookings. Wait until the guests have moved out before deleting it.');
     }
 
     // Photo files are removed from disk only after the commit succeeds.

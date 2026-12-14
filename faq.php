@@ -9,15 +9,15 @@ $faqGroups = [
     'Booking' => [
         [
             'q' => 'How do I book a room?',
-            'a' => 'Open any approved room from the Rooms page, pick your check-in date, check-out date, and number of beds, then click "Book this room" to finish the three-step booking modal. You will need to sign in before confirming.',
+            'a' => 'Open any approved room from the Rooms page, pick your move-in date and number of beds, then click "Book this room" to finish the three-step booking modal. Bookings are open-ended: you pay the owner directly each month and simply tell the owner when you move out. You will need to sign in before confirming.',
         ],
         [
             'q' => 'How is bed availability calculated?',
-            'a' => 'When you select dates on a room page, the system counts approved bookings that overlap those dates and subtracts them from the room capacity. You can only reserve up to the number of free beds remaining.',
+            'a' => 'When you select a move-in date on a room page, the system counts beds held by approved bookings that are still open from that date and subtracts them from the room capacity. You can only reserve up to the number of free beds remaining.',
         ],
         [
             'q' => 'Can I cancel a booking if my plans change?',
-            'a' => 'Yes. Sign in, open My bookings from the account menu, and click Cancel on any upcoming pending or approved reservation before its check-in date.',
+            'a' => 'Yes. Sign in, open My bookings from the account menu, and click Cancel on any upcoming pending or approved reservation before its move-in date. After you move in, just tell the owner you are leaving and they will end the stay on the site.',
         ],
     ],
     'Posting a room' => [

@@ -11,7 +11,7 @@ $redirect = (string)($_POST['redirect'] ?? $_GET['redirect'] ?? '');
 // Exact match only: parse_url() would still allow "//evil.com/reserve.php".
 $allowedRedirects = ['/reserve.php', '/my-reservations.php', '/my-listings.php',
                      '/post-room.php', '/rooms.php', '/room.php', '/contact.php'];
-// Allow returning to reserve.php with booking params (room_id, check_in, check_out, beds).
+// Allow returning to reserve.php with booking params (room_id, move_in, beds).
 $reserveReturn = str_starts_with($redirect, '/reserve.php?');
 // Room pages carry the room id (and booking state) in the query string.
 $roomReturn = str_starts_with($redirect, '/room.php?');

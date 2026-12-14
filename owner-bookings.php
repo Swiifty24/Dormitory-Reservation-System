@@ -3,6 +3,8 @@
 // 20 per page, newest first. Other users get a 404.
 
 require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/includes/activity.php';
+require_once __DIR__ . '/includes/availability.php';
 require_login();
 
 function owner_bookings_not_found(): void
@@ -11,12 +13,15 @@ function owner_bookings_not_found(): void
     $pageTitle = 'Room not found';
     $pageSubtitle = '';
     $activeNav = 'rooms';
+    $hidePageTitleBand = true;
     require __DIR__ . '/includes/header.php';
     ?>
-    <div class="card">
-      <h1>Room not found</h1>
-      <p>This room does not exist or does not belong to you.</p>
-      <a class="btn btn-soft" href="/my-listings.php">Back to my listings</a>
+    <div class="account-wrap">
+      <div class="card">
+        <h1>Room not found</h1>
+        <p>This room does not exist or does not belong to you.</p>
+        <a class="btn btn-soft" href="/my-listings.php">Back to my listings</a>
+      </div>
     </div>
     <?php
     require __DIR__ . '/includes/footer.php';
@@ -62,6 +67,41 @@ if (!$room) {
     owner_bookings_not_found();
 }
 
+// ── Mark a stay as moved out (owner of this room only; room check above) ──
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+    if (!csrf_verify($_POST['csrf_token'] ?? null)) {
+        $errors[] = 'Invalid request security token. Please try again.';
+    } elseif (!$pdo) {
+        $errors[] = 'Bookings are temporarily unavailable. Please try again later.';
+    } elseif (($_POST['action'] ?? '') === 'mark_moved_out') {
+        $reservationId = filter_var($_POST['reservation_id'] ?? null, FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1]]);
+        if ($reservationId === false || $reservationId === null) {
+            $errors[] = 'Invalid booking.';
+        } else {
+            try {
+                $endStmt = $pdo->prepare(
+                    "UPDATE reservations
+                     SET status = 'completed', check_out = CURDATE()
+                     WHERE id = ? AND room_id = ?
+                       AND status IN ('approved', 'checked_in')"
+                );
+                $endStmt->execute([(int)$reservationId, $roomId]);
+                if ($endStmt->rowCount() === 0) {
+                    $errors[] = 'That booking can no longer be ended.';
+                } else {
+                    log_activity($pdo, $userId, 'user', 'stay_ended', 'reservation', (int)$reservationId, null);
+                    header('Location: /owner-bookings.php?room_id=' . $roomId . '&page=' . $page . '&ended=1');
+                    exit;
+                }
+            } catch (Throwable $e) {
+                error_log('owner-bookings mark moved out failed: ' . $e->getMessage());
+                $errors[] = 'Could not end that stay. Please try again.';
+            }
+        }
+    }
+}
+
 if ($pdo) {
     try {
         $stmt = $pdo->prepare('SELECT COUNT(*) FROM reservations WHERE room_id = ?');
@@ -102,14 +142,27 @@ if ($roomTitle === '') {
     $roomTitle = 'Room ' . trim((string)($room['room_no'] ?? ''));
 }
 $pageTitle = 'Bookings · ' . $roomTitle;
-$pageSubtitle = 'Read-only list of bookings for this room.';
+$pageSubtitle = 'Bookings for this room, and moved-out stays.';
 $activeNav = 'rooms';
+$hidePageTitleBand = true;
 require_once __DIR__ . '/includes/header.php';
 ?>
+
+  <div class="account-wrap">
+  <div class="account-title">
+    <h1><?= h($pageTitle) ?></h1>
+    <?php if ($pageSubtitle !== ''): ?><p><?= h($pageSubtitle) ?></p><?php endif; ?>
+  </div>
+  <?php require_once __DIR__ . '/includes/account_nav.php'; ?>
+
 
   <div class="create-room-row listings-create-row">
     <a class="btn btn-soft" href="/my-listings.php"><?= icon('back') ?>My listings</a>
   </div>
+
+  <?php if (isset($_GET['ended'])): ?>
+    <div class="card flash-ok"><?= icon('approve') ?> Stay ended — the beds are free again.</div>
+  <?php endif; ?>
 
   <?php if ($errors): ?>
     <?php foreach ($errors as $error): ?>
@@ -120,51 +173,84 @@ require_once __DIR__ . '/includes/header.php';
   <?php else: ?>
     <div class="card">
       <p class="listing-meta"><?= (int)$total ?> booking<?= $total === 1 ? '' : 's' ?> · newest first</p>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Guest</th>
-              <th>Phone</th>
-              <th>Check-in</th>
-              <th>Check-out</th>
-              <th>Beds</th>
-              <th>Status</th>
-              <th>Booked</th>
-            </tr>
-          </thead>
-          <tbody>
-            <?php foreach ($rows as $row): ?>
-              <?php
-              $guestName = trim((string)($row['guest_name'] ?? ''));
-              if ($guestName === '') {
-                  $guestName = trim((string)($row['guest_email'] ?? ''));
-              }
-              if ($guestName === '') {
-                  $guestName = 'Guest';
-              }
-              $phone = trim((string)($row['guest_phone'] ?? ''));
-              if ($phone === '') {
-                  $phone = trim((string)($row['account_phone'] ?? ''));
-              }
-              $status = (string)$row['status'];
-              $label = ucfirst(str_replace('_', ' ', $status));
-              $badge = $badges[$status] ?? 'b-pending';
-              $booked = !empty($row['created_at']) ? date('M j, Y', strtotime((string)$row['created_at'])) : '—';
-              ?>
-              <tr>
-                <td><?= h($guestName) ?></td>
-                <td><?= $phone !== '' ? h($phone) : '—' ?></td>
-                <td><?= h((string)$row['check_in']) ?></td>
-                <td><?= h((string)$row['check_out']) ?></td>
-                <td><?= (int)$row['beds'] ?></td>
-                <td><span class="badge <?= h($badge) ?>"><?= h($label) ?></span></td>
-                <td><?= h($booked) ?></td>
-              </tr>
-            <?php endforeach; ?>
-          </tbody>
-        </table>
-      </div>
+      <?php
+      $activeRows = array_values(array_filter($rows, static fn($r) => in_array((string)($r['status'] ?? ''), ['pending', 'approved', 'checked_in'], true)));
+      $pastRows = array_values(array_filter($rows, static fn($r) => !in_array((string)($r['status'] ?? ''), ['pending', 'approved', 'checked_in'], true)));
+      $renderBookings = static function (array $list) use ($badges, $roomId): void {
+          ?>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Guest</th>
+                  <th>Phone</th>
+                  <th>Move-in</th>
+                  <th>Move-out</th>
+                  <th>Beds</th>
+                  <th>Status</th>
+                  <th>Booked</th>
+                  <th><span class="sr-only">Action</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <?php foreach ($list as $row): ?>
+                  <?php
+                  $guestName = trim((string)($row['guest_name'] ?? ''));
+                  if ($guestName === '') {
+                      $guestName = trim((string)($row['guest_email'] ?? ''));
+                  }
+                  if ($guestName === '') {
+                      $guestName = 'Guest';
+                  }
+                  $phone = trim((string)($row['guest_phone'] ?? ''));
+                  if ($phone === '') {
+                      $phone = trim((string)($row['account_phone'] ?? ''));
+                  }
+                  $status = (string)$row['status'];
+                  $label = ucfirst(str_replace('_', ' ', $status));
+                  $badge = $badges[$status] ?? 'b-pending';
+                  $booked = !empty($row['created_at']) ? date('M j, Y', strtotime((string)$row['created_at'])) : '—';
+                  $moveOut = !empty($row['check_out']) ? format_stay_date((string)$row['check_out']) : 'Open-ended';
+                  ?>
+                  <tr>
+                    <td><?= h($guestName) ?></td>
+                    <td><?= $phone !== '' ? h($phone) : '—' ?></td>
+                    <td><?= h(format_stay_date((string)($row['check_in'] ?? ''))) ?></td>
+                    <td><?= h($moveOut) ?></td>
+                    <td><?= (int)$row['beds'] ?></td>
+                    <td><span class="badge <?= h($badge) ?>"><?= h($label) ?></span></td>
+                    <td><?= h($booked) ?></td>
+                    <td>
+                      <?php if (in_array($status, ['approved', 'checked_in'], true)): ?>
+                        <form method="post">
+                          <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
+                          <input type="hidden" name="action" value="mark_moved_out">
+                          <input type="hidden" name="reservation_id" value="<?= (int)$row['id'] ?>">
+                          <button type="submit" class="btn btn-soft btn-sm">Mark as moved out</button>
+                        </form>
+                      <?php endif; ?>
+                    </td>
+                  </tr>
+                <?php endforeach; ?>
+              </tbody>
+            </table>
+          </div>
+          <?php
+      };
+      ?>
+      <h2>Active bookings</h2>
+      <?php if ($activeRows): ?>
+        <?php $renderBookings($activeRows); ?>
+      <?php else: ?>
+        <p>No active bookings.</p>
+      <?php endif; ?>
+
+      <h2>Past</h2>
+      <?php if ($pastRows): ?>
+        <?php $renderBookings($pastRows); ?>
+      <?php else: ?>
+        <p>No past bookings yet.</p>
+      <?php endif; ?>
 
       <?php if ($totalPages > 1): ?>
         <nav class="pager" aria-label="Bookings pages">
@@ -177,4 +263,5 @@ require_once __DIR__ . '/includes/header.php';
     </div>
   <?php endif; ?>
 
+  </div><!-- /.account-wrap -->
 <?php require_once __DIR__ . '/includes/footer.php'; ?>

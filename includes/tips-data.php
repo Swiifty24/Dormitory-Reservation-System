@@ -14,7 +14,7 @@ return [
         'body'  => 'Review the amenity tags and any extra notes on the room page so you know what is already provided, such as Wi-Fi, laundry, or kitchen access. Confirming the house rules in the booking modal helps prevent surprises around visitors, quiet hours, or shared spaces. Taking a minute to double-check what is included saves you from buying duplicate items on move-in day.',
     ],
     [
-        'title' => 'Plan check-in dates and backup options early',
-        'body'  => 'Dorm rooms near campuses fill up faster right before a new semester starts. Try checking dates a few weeks ahead so you have time to compare multiple approved listings. Keeping track of your reservations in My bookings makes it easy to adjust or cancel before check-in if your schedule shifts.',
+        'title' => 'Plan move-in dates and backup options early',
+        'body'  => 'Dorm rooms near campuses fill up faster right before a new semester starts. Try checking dates a few weeks ahead so you have time to compare multiple approved listings. Keeping track of your reservations in My bookings makes it easy to adjust or cancel before your move-in date if your schedule shifts.',
     ],
 ];

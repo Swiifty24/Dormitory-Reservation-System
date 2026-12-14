@@ -64,7 +64,7 @@ if (isset($pdo) && $pdo instanceof PDO) {
   <?php if (empty($rooms)): ?>
     <div class="card"><p>No rooms found.</p></div>
   <?php else: ?>
-    <div class="card">
+    <div class="card table-card">
      <div class="table-wrap">
       <table>
         <thead>
@@ -82,18 +82,22 @@ if (isset($pdo) && $pdo instanceof PDO) {
           <?php foreach ($rooms as $room): ?>
             <?php
               $roomTitle = trim((string)$room['title']) !== '' ? (string)$room['title'] : 'Room ' . (string)$room['room_no'];
+              $ownerRaw = trim((string)($room['owner_name'] ?? ''));
+              $ownerDisplay = strcasecmp($ownerRaw, 'Unknown') === 0 ? '' : $ownerRaw;
+              $price = (float)($room['price_per_month'] ?? 0);
+              $priceDisplay = $price > 0 ? 'PHP ' . number_format($price, 2) : '';
               $cap = (int)$room['capacity'];
               $listingStatus = strtolower((string)$room['listing_status']);
               $badgeClass = $badgeClasses[$listingStatus] ?? 'b-maintenance';
             ?>
             <tr>
-              <td><strong><?= htmlspecialchars($roomTitle, ENT_QUOTES, 'UTF-8') ?></strong></td>
-              <td><?= htmlspecialchars((string)$room['owner_name'], ENT_QUOTES, 'UTF-8') ?></td>
-              <td>PHP <?= htmlspecialchars(number_format((float)$room['price_per_month'], 2), ENT_QUOTES, 'UTF-8') ?></td>
-              <td><?= $cap ?> <?= $cap === 1 ? 'bed' : 'beds' ?></td>
-              <td><?= htmlspecialchars((string)$room['address'], ENT_QUOTES, 'UTF-8') ?></td>
-              <td><span class="badge <?= htmlspecialchars($badgeClass, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars(ucfirst($listingStatus), ENT_QUOTES, 'UTF-8') ?></span></td>
-              <td><?= htmlspecialchars((string)$room['created_at'], ENT_QUOTES, 'UTF-8') ?></td>
+              <td data-label="Title"><strong><?= htmlspecialchars($roomTitle, ENT_QUOTES, 'UTF-8') ?></strong></td>
+              <td data-label="Owner"><?= admin_or_not_set($ownerDisplay) ?></td>
+              <td data-label="Price"><?= admin_or_not_set($priceDisplay) ?></td>
+              <td data-label="Capacity"><?= $cap ?> <?= $cap === 1 ? 'bed' : 'beds' ?></td>
+              <td data-label="Address"><?= admin_or_not_set($room['address'] ?? '') ?></td>
+              <td data-label="Status"><span class="badge <?= htmlspecialchars($badgeClass, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars(ucfirst($listingStatus), ENT_QUOTES, 'UTF-8') ?></span></td>
+              <td data-label="Submitted"><?= htmlspecialchars(admin_format_datetime($room['created_at'] ?? null), ENT_QUOTES, 'UTF-8') ?></td>
             </tr>
           <?php endforeach; ?>
         </tbody>

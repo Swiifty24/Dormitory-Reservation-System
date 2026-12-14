@@ -4,7 +4,6 @@ $active = 'capacity';
 
 require_once __DIR__ . '/../includes/admin_header.php';
 
-$pdo = null;
 $dbError = null;
 try {
     if (is_file(__DIR__ . '/../db.php')) {
@@ -20,11 +19,11 @@ if ($pdo) {
         $stmt = $pdo->prepare(
             "SELECT rm.id, rm.room_no, rm.capacity, rm.status,
                     (
-                      SELECT COUNT(*) FROM reservations r
+                      SELECT COALESCE(SUM(r.beds), 0) FROM reservations r
                       WHERE r.room_id = rm.id
                         AND r.status IN ('approved', 'checked_in')
                         AND CURDATE() >= r.check_in
-                        AND CURDATE() < r.check_out
+                        AND CURDATE() < COALESCE(r.check_out, '9999-12-31')
                     ) AS occupied_now
              FROM rooms rm
              ORDER BY rm.room_no ASC"
@@ -48,7 +47,7 @@ if ($pdo) {
     <p>No rooms found.</p>
   </div>
 <?php else: ?>
-  <div class="card">
+  <div class="card table-card">
    <div class="table-wrap">
     <table>
       <thead>
@@ -70,16 +69,16 @@ if ($pdo) {
             $status   = strtolower((string)$room['status']);
           ?>
           <tr>
-            <td>
+            <td data-label="Room">
               <strong>Room <?= htmlspecialchars($room['room_no'], ENT_QUOTES, 'UTF-8') ?></strong>
             </td>
-            <td><?= $cap ?> <?= $cap === 1 ? 'bed' : 'beds' ?></td>
-            <td>
+            <td data-label="Capacity"><?= $cap ?> <?= $cap === 1 ? 'bed' : 'beds' ?></td>
+            <td data-label="Occupied Now">
               <?= $occupied ?> / <?= $cap ?>
               <progress class="bar" max="<?= $max ?>" value="<?= $occupied ?>"></progress>
             </td>
-            <td><?= $free ?> <?= $free === 1 ? 'slot' : 'slots' ?></td>
-            <td>
+            <td data-label="Free Slots"><?= $free ?> <?= $free === 1 ? 'slot' : 'slots' ?></td>
+            <td data-label="Status">
               <span class="badge b-<?= htmlspecialchars($status, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars(ucfirst($status), ENT_QUOTES, 'UTF-8') ?></span>
             </td>
           </tr>

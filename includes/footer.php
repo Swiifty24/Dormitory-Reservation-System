@@ -8,7 +8,6 @@
             <nav class="footer-links">
                 <a href="/index.php"   data-i18n="nav.home">Home</a>
                 <a href="/rooms.php"   data-i18n="nav.rooms">Rooms</a>
-                <a href="/reserve.php" data-i18n="nav.reserve">Reserve</a>
                 <a href="/faq.php"     data-i18n="nav.faq">FAQ</a>
             </nav>
         </div>
@@ -22,7 +21,7 @@
                 'nav.rooms':   'Rooms',
                 'nav.reserve': 'Reserve',
                 'nav.faq':     'FAQ',
-                'nav.bookNow': 'Book Now',
+                'nav.bookNow': 'Find a room',
 
                 'search.placeholder': 'Search rooms or places…',
                 'search.rooms':       'Rooms',
@@ -36,12 +35,11 @@
                 'hero.titleLine1':     'Find your place,',
                 'hero.titleLine2':     'Book your space.',
                 'hero.subtitle':       'Safe, comfortable, and affordable dormitory rooms for students. Reserve online in minutes — no paperwork hassle.',
-                'hero.browseRooms':    'Browse Rooms',
-                'hero.makeReservation':'Make a Reservation',
-                'hero.getStarted':     'Get Started',
-                'hero.stat.rooms':     'Rooms',
-                'hero.stat.secure':    'Secure',
-                'hero.stat.support':   'Support',
+                'hero.browseRooms':    'Browse rooms',
+                'hero.createRoom':     'Create a room',
+                'hero.signUp':         'Sign up',
+                'hero.stat.approved':  'Approved rooms',
+                'hero.stat.users':     'Registered users',
 
                 'features.title':              'Why choose ',
                 'features.subtitle':           'Everything you need for a comfortable student life.',
@@ -73,8 +71,8 @@
                 'reserve.email':        'Email Address',
                 'reserve.preferredRoom':'Preferred Room',
                 'reserve.selectRoom':   'Select a room',
-                'reserve.checkIn':      'Check-in Date',
-                'reserve.checkOut':     'Check-out Date',
+                'reserve.checkIn':      'Move-in Date',
+                'reserve.checkOut':     'Open-ended stay',
                 'reserve.message':      'Message / Special Requests',
                 'reserve.submit':       'Submit Reservation',
 
@@ -93,7 +91,7 @@
                 'nav.rooms':   'Mga Silid',
                 'nav.reserve': 'Magreserba',
                 'nav.faq':     'FAQ',
-                'nav.bookNow': 'Mag-book Na',
+                'nav.bookNow': 'Maghanap ng silid',
 
                 'search.placeholder': 'Maghanap ng mga silid o lugar…',
                 'search.rooms':       'Mga Silid',
@@ -108,11 +106,10 @@
                 'hero.titleLine2':     'I-book ang iyong espasyo.',
                 'hero.subtitle':       'Ligtas, komportable, at abot-kayang mga silid sa dormitoryo para sa mga estudyante. Mag-reserve online sa ilang minuto — walang abala sa papel.',
                 'hero.browseRooms':    'Tingnan ang mga Silid',
-                'hero.makeReservation':'Gumawa ng Reserbasyon',
-                'hero.getStarted':     'Magsimula',
-                'hero.stat.rooms':     'Mga Silid',
-                'hero.stat.secure':    'Ligtas',
-                'hero.stat.support':   'Suporta',
+                'hero.createRoom':     'Gumawa ng silid',
+                'hero.signUp':         'Mag-sign up',
+                'hero.stat.approved':  'Mga Aprubadong Silid',
+                'hero.stat.users':     'Mga Rehistradong User',
 
                 'features.title':              'Bakit pumili ng ',
                 'features.subtitle':           'Lahat ng kailangan mo para sa komportableng buhay estudyante.',
@@ -144,8 +141,8 @@
                 'reserve.email':        'Email Address',
                 'reserve.preferredRoom':'Gustong Silid',
                 'reserve.selectRoom':   'Pumili ng silid',
-                'reserve.checkIn':      'Petsa ng Check-in',
-                'reserve.checkOut':     'Petsa ng Check-out',
+                'reserve.checkIn':      'Petsa ng Paglipat',
+                'reserve.checkOut':     'Walang tiyak na petsa ng pag-alis',
                 'reserve.message':      'Mensahe / Espesyal na Kahilingan',
                 'reserve.submit':       'Isumite ang Reserbasyon',
 
@@ -164,7 +161,7 @@
                 'nav.rooms':   'Mga Cuarto',
                 'nav.reserve': 'Reservar',
                 'nav.faq':     'FAQ',
-                'nav.bookNow': 'Reservar Ya',
+                'nav.bookNow': 'Busca un cuarto',
 
                 'search.placeholder': 'Busca un cuarto o lugar…',
                 'search.rooms':       'Mga Cuarto',
@@ -179,11 +176,10 @@
                 'hero.titleLine2':     'Reserva tu espacio.',
                 'hero.subtitle':       'Seguro, cómodo, y asequible na mga cuarto del dormitorio para con los estudiantes. Reserva online en minutos — sin molestia de papel.',
                 'hero.browseRooms':    'Mira los Cuartos',
-                'hero.makeReservation':'Hace una Reservación',
-                'hero.getStarted':     'Empieza',
-                'hero.stat.rooms':     'Mga Cuarto',
-                'hero.stat.secure':    'Seguro',
-                'hero.stat.support':   'Apoyo',
+                'hero.createRoom':     'Crea un cuarto',
+                'hero.signUp':         'Registra',
+                'hero.stat.approved':  'Mga Cuarto Aprobado',
+                'hero.stat.users':     'Mga Usuario Rehistrado',
 
                 'features.title':              '¿Por qué escoge ',
                 'features.subtitle':           'Todo el que necesita para una cómoda vida estudiantil.',
@@ -215,8 +211,8 @@
                 'reserve.email':        'Correo Electrónico',
                 'reserve.preferredRoom':'Cuarto Preferido',
                 'reserve.selectRoom':   'Escoge un cuarto',
-                'reserve.checkIn':      'Fecha de Check-in',
-                'reserve.checkOut':     'Fecha de Check-out',
+                'reserve.checkIn':      'Fecha de Mudanza',
+                'reserve.checkOut':     'Estancia sin fecha de salida',
                 'reserve.message':      'Mensahe / Petición Especial',
                 'reserve.submit':       'Enviar Reservación',
 
@@ -232,9 +228,9 @@
         };
 
         const langMeta = {
-            en:  { label: 'EN',  flag: '🇺🇸' },
-            tl:  { label: 'TL',  flag: '🇵🇭' },
-            cbk: { label: 'CBK', flag: '🇵🇭' },
+            en:  { label: 'EN'  },
+            tl:  { label: 'TL'  },
+            cbk: { label: 'CBK' },
         };
 
         let currentLang = localStorage.getItem('lang') || 'en';
@@ -261,7 +257,6 @@
 
             // Update lang button label
             document.getElementById('langLabel').textContent = langMeta[lang].label;
-            document.getElementById('langFlag').textContent  = langMeta[lang].flag;
 
             // Update active option highlight
             document.querySelectorAll('.lang-option').forEach(btn => {

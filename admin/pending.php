@@ -12,7 +12,7 @@ try {
 $adminId = (int)current_user()['id'];
 $hasDb = isset($pdo) && $pdo instanceof PDO;
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['flash_err'] = 'Invalid request security token.';
         header('Location: /admin/pending.php');
@@ -181,12 +181,21 @@ if ($hasDb) {
 <?php if ($dbError): ?>
   <div class="card"><p><?= htmlspecialchars($dbError, ENT_QUOTES, 'UTF-8') ?></p></div>
 <?php elseif (!$listings): ?>
-  <div class="card"><p>No pending rooms to review.</p></div>
+  <div class="card empty-state">
+    <div class="empty-icon"><?= icon('approve', 'ic-lg') ?></div>
+    <h2>You're all caught up</h2>
+    <p class="muted">No pending rooms to review right now.</p>
+    <a class="btn btn-soft" href="/admin/rooms.php"><?= icon('rooms') ?><span>All rooms</span></a>
+  </div>
 <?php else: ?>
   <?php foreach ($listings as $row): ?>
     <?php
       $roomId = (int)$row['id'];
       $rowTitle = trim((string)$row['title']) !== '' ? (string)$row['title'] : 'Room ' . (string)$row['room_no'];
+      $ownerRaw = trim((string)($row['owner_name'] ?? ''));
+      $ownerDisplay = strcasecmp($ownerRaw, 'Unknown') === 0 ? '' : $ownerRaw;
+      $price = (float)($row['price_per_month'] ?? 0);
+      $priceDisplay = $price > 0 ? 'PHP ' . number_format($price, 2) . ' / month' : '';
       $cap = (int)$row['capacity'];
       $rowPhotos = $photosByRoom[$roomId] ?? [];
       $rowAmenities = $amenitiesByRoom[$roomId] ?? [];
@@ -203,16 +212,16 @@ if ($hasDb) {
       </div>
 
       <div class="listing-meta">
-        <span><strong>Owner:</strong> <?= htmlspecialchars((string)$row['owner_name'], ENT_QUOTES, 'UTF-8') ?></span>
-        <span><strong>Price:</strong> PHP <?= htmlspecialchars(number_format((float)$row['price_per_month'], 2), ENT_QUOTES, 'UTF-8') ?> / month</span>
+        <span><strong>Owner:</strong> <?= admin_or_not_set($ownerDisplay) ?></span>
+        <span><strong>Price:</strong> <?= admin_or_not_set($priceDisplay) ?></span>
         <span><strong>Capacity:</strong> <?= $cap ?> <?= $cap === 1 ? 'bed' : 'beds' ?></span>
         <span>
-          <strong>Address:</strong> <?= htmlspecialchars((string)$row['address'], ENT_QUOTES, 'UTF-8') ?>
+          <strong>Address:</strong> <?= admin_or_not_set($row['address'] ?? '') ?>
           <?php if ($hasCoords): ?>
             · <a href="<?= htmlspecialchars($mapUrl, ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener noreferrer"><?= icon('pin') ?><span>View on map</span></a>
           <?php endif; ?>
         </span>
-        <span><strong>Submitted:</strong> <?= htmlspecialchars((string)$row['created_at'], ENT_QUOTES, 'UTF-8') ?></span>
+        <span><strong>Submitted:</strong> <?= htmlspecialchars(admin_format_datetime($row['created_at'] ?? null), ENT_QUOTES, 'UTF-8') ?></span>
       </div>
 
       <?php if ($rowPhotos): ?>

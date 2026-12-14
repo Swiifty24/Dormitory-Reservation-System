@@ -13,9 +13,10 @@ function log_activity(
     ?string $details = null
 ): void {
     try {
-        if ($role === 'admin') {
+        $roleClean = strtolower(trim($role));
+        if ($roleClean === 'admin') {
             $actorRole = 'admin';
-        } elseif ($role === 'user' || $role === 'student') {
+        } elseif ($roleClean === 'user' || $roleClean === 'student') {
             $actorRole = 'user';
         } else {
             $actorRole = 'guest';

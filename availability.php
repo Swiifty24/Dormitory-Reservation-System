@@ -3,6 +3,7 @@
 // Returns JSON only: { "beds_free": N } (plus a generic error on failure).
 
 require_once __DIR__ . '/includes/security.php';
+require_once __DIR__ . '/includes/availability.php';
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 
@@ -36,23 +37,23 @@ if ($roomId === false || $roomId === null) {
 }
 $roomId = (int)$roomId;
 
-$checkInRaw = is_string($_GET['check_in'] ?? null) ? trim($_GET['check_in']) : '';
-$checkOutRaw = is_string($_GET['check_out'] ?? null) ? trim($_GET['check_out']) : '';
-$checkIn = availability_date($checkInRaw);
-$checkOut = availability_date($checkOutRaw);
+// Open-ended stays: only a move-in date. Any client-supplied check_out is
+// ignored; check_in is still accepted as an alias for the move-in date.
+$moveInRaw = is_string($_GET['move_in'] ?? null) ? trim($_GET['move_in']) : '';
+if ($moveInRaw === '' && is_string($_GET['check_in'] ?? null)) {
+    $moveInRaw = trim($_GET['check_in']);
+}
+$moveIn = availability_date($moveInRaw);
 $today = new DateTimeImmutable('today');
 
-if (!$checkIn || !$checkOut) {
-    availability_json(400, ['beds_free' => 0, 'error' => 'Valid check-in and check-out dates are required.']);
+if (!$moveIn) {
+    availability_json(400, ['beds_free' => 0, 'error' => 'A valid move-in date is required.']);
 }
-if ($checkIn < $today) {
-    availability_json(400, ['beds_free' => 0, 'error' => 'Check-in cannot be in the past.']);
+if ($moveIn < $today) {
+    availability_json(400, ['beds_free' => 0, 'error' => 'Move-in date cannot be in the past.']);
 }
-if ($checkOut <= $checkIn) {
-    availability_json(400, ['beds_free' => 0, 'error' => 'Check-out must be after check-in.']);
-}
-if ((int)$checkIn->diff($checkOut)->days > 365) {
-    availability_json(400, ['beds_free' => 0, 'error' => 'Stays are limited to 365 nights.']);
+if ($moveIn > $today->modify('+12 months')) {
+    availability_json(400, ['beds_free' => 0, 'error' => 'Move-in date can be at most 12 months ahead.']);
 }
 
 $pdo = null;
@@ -73,15 +74,9 @@ try {
         availability_json(404, ['beds_free' => 0, 'error' => 'Room is not available.']);
     }
 
-    $busyStmt = $pdo->prepare(
-        "SELECT COALESCE(SUM(beds), 0) FROM reservations
-         WHERE room_id = ? AND status = 'approved'
-           AND check_in < ? AND check_out > ?"
-    );
-    $busyStmt->execute([$roomId, $checkOutRaw, $checkInRaw]);
-    $taken = (int)$busyStmt->fetchColumn();
+    $free = reservation_beds_free_from($pdo, $roomId, (int)$capacity, $moveInRaw);
 
-    availability_json(200, ['beds_free' => max(0, (int)$capacity - $taken)]);
+    availability_json(200, ['beds_free' => $free]);
 } catch (Throwable $e) {
     error_log('availability query failed: ' . $e->getMessage());
     availability_json(503, ['beds_free' => 0, 'error' => 'Availability is temporarily unavailable.']);

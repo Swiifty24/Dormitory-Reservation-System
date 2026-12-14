@@ -27,7 +27,7 @@ if (isset($pdo) && $pdo instanceof PDO) {
 
         $bookingsStmt = $pdo->prepare(
             "SELECT COUNT(*) FROM reservations
-             WHERE status IN ('approved', 'checked_in') AND check_out >= CURDATE()"
+             WHERE status IN ('approved', 'checked_in') AND COALESCE(check_out, '9999-12-31') >= CURDATE()"
         );
         $bookingsStmt->execute();
         $counts['active_bookings'] = (int)$bookingsStmt->fetchColumn();
@@ -45,26 +45,26 @@ if (isset($pdo) && $pdo instanceof PDO) {
   <div class="card"><p><?= htmlspecialchars($dbError, ENT_QUOTES, 'UTF-8') ?></p></div>
 <?php else: ?>
   <div class="stats">
-    <div class="stat">
+    <a class="stat" href="/admin/pending.php">
       <?= icon('pending') ?>
       <span>Pending rooms</span>
       <b><?= $counts['pending_rooms'] ?></b>
-    </div>
-    <div class="stat">
+    </a>
+    <a class="stat" href="/admin/rooms.php?status=approved">
       <?= icon('approve') ?>
       <span>Approved rooms</span>
       <b><?= $counts['approved_rooms'] ?></b>
-    </div>
+    </a>
     <div class="stat">
       <?= icon('users') ?>
       <span>Users</span>
       <b><?= $counts['users'] ?></b>
     </div>
-    <div class="stat">
+    <a class="stat" href="/admin/capacity.php">
       <?= icon('reservations') ?>
       <span>Active bookings</span>
       <b><?= $counts['active_bookings'] ?></b>
-    </div>
+    </a>
   </div>
   <div class="card">
     <p>Review newly submitted rooms or look through every listing.</p>

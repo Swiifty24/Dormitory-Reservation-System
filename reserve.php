@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/activity.php';
+require_once __DIR__ . '/includes/availability.php';
 
 // Booking submissions are POST-only. A GET just sends visitors back to browse.
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
@@ -68,19 +69,19 @@ if (!current_user()) {
 }
 $userId = (int)current_user()['id'];
 
+// Open-ended stays: only a move-in date and beds are read. Any
+// client-supplied check_out (or total) is ignored entirely.
 $values = [
-    'check_in'  => trim(posted_value('check_in')),
-    'check_out' => trim(posted_value('check_out')),
-    'beds'      => trim(posted_value('beds')),
-    'phone'     => trim(posted_value('phone')),
-    'note'      => trim(posted_value('note')),
+    'move_in' => trim(posted_value('move_in')),
+    'beds'    => trim(posted_value('beds')),
+    'phone'   => trim(posted_value('phone')),
+    'note'    => trim(posted_value('note')),
 ];
 $old = [
-    'check_in'  => $values['check_in'],
-    'check_out' => $values['check_out'],
-    'beds'      => $values['beds'],
-    'phone'     => $values['phone'],
-    'note'      => $values['note'],
+    'move_in' => $values['move_in'],
+    'beds'    => $values['beds'],
+    'phone'   => $values['phone'],
+    'note'    => $values['note'],
 ];
 
 $csrfToken = $_POST['csrf_token'] ?? null;
@@ -119,22 +120,17 @@ if ((int)($room['owner_id'] ?? 0) === $userId) {
     booking_error('You cannot book your own listing.', 1, $roomId, $old);
 }
 
-// ── Dates ──
+// ── Move-in date ──
 $today = new DateTimeImmutable('today');
-$checkIn = parse_booking_date($values['check_in']);
-$checkOut = parse_booking_date($values['check_out']);
-if (!$checkIn || !$checkOut) {
-    booking_error('Choose valid check-in and check-out dates.', 1, $roomId, $old);
+$moveIn = parse_booking_date($values['move_in']);
+if (!$moveIn) {
+    booking_error('Choose a valid move-in date.', 1, $roomId, $old);
 }
-if ($checkIn < $today) {
-    booking_error('Check-in cannot be in the past.', 1, $roomId, $old);
+if ($moveIn < $today) {
+    booking_error('Move-in date cannot be in the past.', 1, $roomId, $old);
 }
-if ($checkOut <= $checkIn) {
-    booking_error('Check-out must be after check-in.', 1, $roomId, $old);
-}
-$nights = (int)$checkIn->diff($checkOut)->days;
-if ($nights < 1 || $nights > 365) {
-    booking_error('Stays are limited to 365 nights or fewer.', 1, $roomId, $old);
+if ($moveIn > $today->modify('+12 months')) {
+    booking_error('Move-in date can be at most 12 months ahead.', 1, $roomId, $old);
 }
 
 // ── Beds ──
@@ -164,18 +160,10 @@ if (!isset($_POST['agree'])) {
     booking_error('Please agree to the house rules to confirm your booking.', 3, $roomId, $old);
 }
 
-// ── One active booking per user for the same room and overlapping dates ──
+// ── One active booking per user for the same room (open-ended stays) ──
 try {
-    $userOverlap = $pdo->prepare(
-        "SELECT id FROM reservations
-         WHERE user_id = ? AND room_id = ?
-           AND status IN ('approved', 'pending')
-           AND check_in < ? AND check_out > ?
-         LIMIT 1"
-    );
-    $userOverlap->execute([$userId, $roomId, $values['check_out'], $values['check_in']]);
-    if ($userOverlap->fetch()) {
-        booking_error('You already have a booking for this room that overlaps these dates.', 1, $roomId, $old);
+    if (user_has_booking_from($pdo, $userId, $roomId, $values['move_in'])) {
+        booking_error('You already have a booking for this room.', 1, $roomId, $old);
     }
 } catch (Throwable $e) {
     error_log('reserve existing booking check failed: ' . $e->getMessage());
@@ -205,45 +193,31 @@ try {
         throw new RuntimeException('Beds must be between 1 and ' . $lockedCapacity . '.');
     }
 
-    $busy = $pdo->prepare(
-        "SELECT COALESCE(SUM(beds), 0) FROM reservations
-         WHERE room_id = ? AND status = 'approved'
-           AND check_in < ? AND check_out > ?"
-    );
-    $busy->execute([$roomId, $values['check_out'], $values['check_in']]);
-    $taken = (int)$busy->fetchColumn();
+    $taken = reservation_beds_taken_from($pdo, $roomId, $values['move_in']);
 
     if ($taken + $beds > $lockedCapacity) {
-        throw new RuntimeException('Not enough beds are free for those dates.');
+        throw new RuntimeException('Not enough beds are free from that move-in date.');
     }
 
     // Re-check inside the room lock so a double submit cannot slip through.
-    $userOverlapTx = $pdo->prepare(
-        "SELECT id FROM reservations
-         WHERE user_id = ? AND room_id = ?
-           AND status IN ('approved', 'pending')
-           AND check_in < ? AND check_out > ?
-         LIMIT 1"
-    );
-    $userOverlapTx->execute([$userId, $roomId, $values['check_out'], $values['check_in']]);
-    if ($userOverlapTx->fetch()) {
-        throw new RuntimeException('You already have a booking for this room that overlaps these dates.');
+    if (user_has_booking_from($pdo, $userId, $roomId, $values['move_in'])) {
+        throw new RuntimeException('You already have a booking for this room.');
     }
 
     // Recomputed on the server from the locked room row; any posted total is ignored.
     $pricePerBed = booking_price_per_bed($locked);
-    $total = round($pricePerBed * $beds * $nights / 30, 2);
+    $monthlyTotal = round($pricePerBed * $beds, 2);
 
+    // Open-ended stay: check_out stays NULL until the owner marks move-out.
     $insert = $pdo->prepare(
         "INSERT INTO reservations
             (user_id, room_id, check_in, check_out, beds, status, guest_phone, note)
-         VALUES (?, ?, ?, ?, ?, 'approved', ?, ?)"
+         VALUES (?, ?, ?, NULL, ?, 'approved', ?, ?)"
     );
     $insert->execute([
         $userId,
         $roomId,
-        $values['check_in'],
-        $values['check_out'],
+        $values['move_in'],
         $beds,
         $values['phone'],
         $values['note'] !== '' ? $values['note'] : null,
@@ -259,11 +233,13 @@ try {
         'booking_created',
         'reservation',
         $reservationId,
-        'Room #' . $roomId . ' (' . $values['check_in'] . ' to ' . $values['check_out'] . ')'
+        'Room #' . $roomId . ' (move-in ' . format_stay_date($values['move_in']) . ', '
+            . $beds . ' bed' . ($beds === 1 ? '' : 's') . ')'
     );
 
-    $_SESSION['booking_flash'] = 'Booking confirmed for ' . $nights . ' night'
-        . ($nights === 1 ? '' : 's') . '. Estimated total: PHP ' . number_format($total, 2) . '.';
+    $_SESSION['booking_flash'] = 'Booking confirmed. Move-in ' . format_stay_date($values['move_in'])
+        . ' — ' . $beds . ' bed' . ($beds === 1 ? '' : 's')
+        . ' at PHP ' . number_format($monthlyTotal, 2) . '/month, paid to the owner directly.';
     $_SESSION['booking_flash_type'] = 'ok';
     unset($_SESSION['booking_old']);
     header('Location: /my-reservations.php');

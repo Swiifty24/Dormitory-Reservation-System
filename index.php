@@ -42,9 +42,12 @@ try {
                     Reserve online in minutes — no paperwork hassle.
                 </p>
                 <div class="hero-actions">
-                    <a href="rooms.php"   class="btn btn-primary" data-i18n="hero.browseRooms">Browse Rooms</a>
-                    <a href="reserve.php" class="btn btn-outline" data-i18n="hero.makeReservation">Make a Reservation</a>
-                    <a href="/login.php"  class="btn btn-outline" data-i18n="hero.getStarted">Get Started</a>
+                    <a href="rooms.php" class="btn btn-primary" data-i18n="hero.browseRooms">Browse rooms</a>
+                    <?php if ($user): ?>
+                        <a href="/post-room.php" class="btn btn-outline"><?= icon('plus') ?><span data-i18n="hero.createRoom">Create a room</span></a>
+                    <?php else: ?>
+                        <a href="/register.php" class="btn btn-outline" data-i18n="hero.signUp">Sign up</a>
+                    <?php endif; ?>
                 </div>
                 <!-- Search bar: type to match rooms (from DB) and nearby places -->
                 <form class="hero-search" id="heroSearchForm" role="search" autocomplete="off">
@@ -56,11 +59,9 @@ try {
                     <ul class="hero-search-suggestions" id="heroSearchSuggestions" role="listbox" aria-label="Search results"></ul>
                 </form>
                 <div class="hero-stats">
-                    <div class="stat"><strong>3+</strong><span data-i18n="hero.stat.rooms">Rooms</span></div>
+                    <div class="stat"><strong><?= $approvedRoomsCount ?></strong><span data-i18n="hero.stat.approved">Approved rooms</span></div>
                     <div class="stat-divider"></div>
-                    <div class="stat"><strong>100%</strong><span data-i18n="hero.stat.secure">Secure</span></div>
-                    <div class="stat-divider"></div>
-                    <div class="stat"><strong>24/7</strong><span data-i18n="hero.stat.support">Support</span></div>
+                    <div class="stat"><strong><?= $registeredUsersCount ?></strong><span data-i18n="hero.stat.users">Registered users</span></div>
                 </div>
             </div>
         </div>
@@ -86,11 +87,11 @@ try {
                 <article class="card step-card">
                     <span class="step-num">Step 2</span>
                     <h3>Check dates and map location</h3>
-                    <p>Open any room to inspect its pinned map location and verify how many beds are open for your check-in and check-out dates.</p>
+                    <p>Open any room to inspect its pinned map location and verify how many beds are free from your move-in date.</p>
                 </article>
                 <article class="card step-card">
                     <span class="step-num">Step 3</span>
-                    <h3>Book in the modal</h3>
+                    <h3>Book in 3 easy steps</h3>
                     <p>Reserve your beds in three quick steps right from the room page, then track or cancel upcoming stays anytime in My bookings.</p>
                 </article>
             </div>
@@ -128,7 +129,7 @@ try {
             <h2 class="section-title">What you can do on <span class="text-accent">Emvy Dorm</span></h2>
             <p class="section-subtitle">Practical tools built for finding and listing student rooms.</p>
             <div class="features-grid">
-                <article class="feature-card card-featured-pink">
+                <article class="feature-card card-white">
                     <span class="feature-icon"><?= icon('rooms') ?></span>
                     <h3>Browse approved rooms</h3>
                     <p>Every listing in the room directory has been approved by an admin before becoming visible. You can compare prices, bed capacities, and photo galleries side by side.</p>
@@ -145,16 +146,16 @@ try {
                 </article>
                 <article class="feature-card card-white">
                     <span class="feature-icon"><?= icon('reservations') ?></span>
-                    <h3>Modal booking flow</h3>
-                    <p>Reserve beds directly from any room page using the three-step booking modal. Availability updates against existing approved bookings and shows an estimated total before confirmation.</p>
+                    <h3>Booking in 3 easy steps</h3>
+                    <p>Reserve beds directly from any room page using the three-step booking form. Availability updates against existing approved bookings and shows an estimated total before confirmation.</p>
                 </article>
                 <article class="feature-card card-white">
-                    <span class="feature-icon"><?= icon('checkin') ?></span>
+                    <span class="feature-icon"><?= icon('calendar') ?></span>
                     <h3>My bookings</h3>
-                    <p>View all of your upcoming and past reservations from one clean list in your account menu. If your plans change before check-in, you can cancel an eligible booking right away.</p>
+                    <p>View all of your upcoming and past reservations from one clean list in your account menu. If your plans change before your move-in date, you can cancel an eligible booking right away.</p>
                 </article>
-                <article class="feature-card card-featured-pink">
-                    <span class="feature-icon"><?= icon('pending') ?></span>
+                <article class="feature-card card-white">
+                    <span class="feature-icon"><?= icon('list') ?></span>
                     <h3>My listings &amp; edits</h3>
                     <p>Owners can post rooms, update details or photos, and check whether each listing is pending, approved, or declined. Declined listings show the admin's reason so you can edit and resubmit.</p>
                 </article>
@@ -191,10 +192,10 @@ try {
         <div class="container">
             <div class="card home-cta">
                 <h2>Ready to get started?</h2>
-                <p>Explore approved rooms near you or submit your own room for admin review.</p>
+                <p>Explore approved rooms or submit your own room for admin review.</p>
                 <div class="home-cta-actions">
                     <a href="/rooms.php" class="btn btn-primary"><?= icon('rooms') ?><span>Browse rooms</span></a>
-                    <a href="/post-room.php" class="btn btn-outline"><?= icon('pending') ?><span>Create a room</span></a>
+                    <a href="/post-room.php" class="btn btn-outline"><?= icon('plus') ?><span>Create a room</span></a>
                 </div>
             </div>
         </div>

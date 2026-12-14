@@ -1,8 +1,10 @@
 <?php
 require_once __DIR__ . '/includes/security.php';
+require_once __DIR__ . '/includes/price.php';
 $pageTitle = 'Rooms';
 $pageSubtitle = 'Browse approved rooms that fit your needs and budget.';
 $activeNav = 'rooms';
+$hidePageTitleBand = true; // slim heading row in the page body replaces the tall banner
 
 $perPage = 9;
 $pdo = null;
@@ -78,6 +80,7 @@ $whereSql = implode(' AND ', $where);
 $orderSql = $sort === 'price' ? 'r.price_per_month ASC, r.id ASC' : 'r.created_at DESC, r.id DESC';
 
 $rooms = [];
+$total = 0;
 $pages = 1;
 $cardAmenities = [];
 if ($pdo && !$error) {
@@ -143,27 +146,99 @@ $pageQuery = static function (int $target) use ($q, $maxPriceRaw, $minCapacityRa
         'sort' => $sort, 'page' => $target,
     ]);
 };
+
+// Presentation only: Wi-Fi / Aircon / Kitchen pills live in the main filter
+// bar; every other amenity goes into the "More filters" panel. Filtering
+// itself is unchanged (same amenities[] field names and selection logic).
+$mainAmenityCodes = ['wifi', 'aircon', 'kitchen'];
+$mainAmenities = [];
+$moreAmenities = [];
+foreach ($allAmenities as $amenity) {
+    $code = strtolower(trim((string)($amenity['code'] ?? '')));
+    $label = strtolower(trim((string)($amenity['label'] ?? '')));
+    $isMain = in_array($code, $mainAmenityCodes, true)
+        || $label === 'wi-fi' || $label === 'aircon' || $label === 'kitchen';
+    if ($isMain) {
+        $mainAmenities[$code !== '' ? $code : $label] = $amenity;
+    } else {
+        $moreAmenities[] = $amenity;
+    }
+}
+$orderedMainAmenities = [];
+foreach ($mainAmenityCodes as $code) {
+    if (isset($mainAmenities[$code])) {
+        $orderedMainAmenities[] = $mainAmenities[$code];
+    }
+}
+foreach ($mainAmenities as $amenity) {
+    if (!in_array($amenity, $orderedMainAmenities, true)) {
+        $orderedMainAmenities[] = $amenity;
+    }
+}
+$mainAmenities = $orderedMainAmenities;
+$moreSelectedCount = count(array_intersect(
+    array_map('intval', array_column($moreAmenities, 'id')),
+    $selectedAmenityIds
+));
 ?>
 <?php require_once __DIR__ . '/includes/header.php'; ?>
 
+  <div class="rooms-wrap">
+    <div class="rooms-heading">
+      <h1>Rooms</h1>
+      <p class="rooms-count" role="status"><?= (int)$total ?> <?= (int)$total === 1 ? 'room' : 'rooms' ?> found</p>
+    </div>
+
   <?php if ($error): ?><div class="card"><?= h($error) ?></div><?php endif; ?>
 
-  <form class="card actions" method="get">
-    <label class="field">Search title or address
-      <input type="search" name="q" value="<?= h($q) ?>">
-    </label>
-    <label class="field">Max price
-      <input type="number" name="max_price" min="1" step="0.01" value="<?= h($maxPriceRaw) ?>">
-    </label>
-    <label class="field">Min capacity
-      <input type="number" name="min_capacity" min="1" max="10" value="<?= h($minCapacityRaw) ?>">
-    </label>
-    <?php if ($allAmenities): ?>
-      <fieldset class="field amenity-filter">
-        <legend>Amenities (must have all selected)</legend>
-        <div class="amenity-options">
-          <?php foreach ($allAmenities as $amenity): ?>
-            <label class="amenity-option">
+  <form class="rooms-filters" method="get" action="rooms.php">
+    <div class="rooms-filter-row">
+      <label class="rooms-field rooms-field-search">
+        <span class="sr-only">Search by name or address</span>
+        <input type="search" name="q" placeholder="Search by name or address"
+               value="<?= h($q) ?>" aria-label="Search by name or address">
+      </label>
+      <label class="rooms-field rooms-field-price">
+        <span class="rooms-peso" aria-hidden="true">₱</span>
+        <span class="sr-only">Max price</span>
+        <input type="number" name="max_price" min="1" step="0.01" placeholder="Max price"
+               value="<?= h($maxPriceRaw) ?>" aria-label="Max price">
+      </label>
+      <label class="rooms-field">
+        <span class="sr-only">Min guests</span>
+        <input type="number" name="min_capacity" min="1" max="10" placeholder="Min guests"
+               value="<?= h($minCapacityRaw) ?>" aria-label="Min guests">
+      </label>
+      <label class="rooms-field">
+        <span class="sr-only">Sort</span>
+        <select name="sort" aria-label="Sort">
+          <option value="newest" <?= $sort === 'newest' ? 'selected' : '' ?>>Newest</option>
+          <option value="price" <?= $sort === 'price' ? 'selected' : '' ?>>Price</option>
+        </select>
+      </label>
+      <button type="submit" class="btn btn-primary rooms-search-btn">Search</button>
+      <a class="rooms-clear" href="rooms.php">Clear filters</a>
+    </div>
+
+    <?php if ($mainAmenities): ?>
+      <div class="rooms-amenity-row" role="group" aria-label="Popular amenities">
+        <?php foreach ($mainAmenities as $amenity): ?>
+          <label class="amenity-pill">
+            <input type="checkbox" name="amenities[]" value="<?= (int)$amenity['id'] ?>"
+              <?= in_array((int)$amenity['id'], $selectedAmenityIds, true) ? 'checked' : '' ?>>
+            <?= icon((string)$amenity['icon']) ?>
+            <span><?= h((string)$amenity['label']) ?></span>
+          </label>
+        <?php endforeach; ?>
+      </div>
+    <?php endif; ?>
+
+    <?php if ($moreAmenities): ?>
+      <details class="rooms-more"<?= $moreSelectedCount > 0 ? ' open' : '' ?>>
+        <summary>More filters (<?= $moreSelectedCount ?> selected)</summary>
+        <div class="rooms-more-grid">
+          <?php foreach ($moreAmenities as $amenity): ?>
+            <label class="amenity-pill">
               <input type="checkbox" name="amenities[]" value="<?= (int)$amenity['id'] ?>"
                 <?= in_array((int)$amenity['id'], $selectedAmenityIds, true) ? 'checked' : '' ?>>
               <?= icon((string)$amenity['icon']) ?>
@@ -171,56 +246,71 @@ $pageQuery = static function (int $target) use ($q, $maxPriceRaw, $minCapacityRa
             </label>
           <?php endforeach; ?>
         </div>
-      </fieldset>
+      </details>
     <?php endif; ?>
-    <label class="field">Sort
-      <select name="sort">
-        <option value="newest" <?= $sort === 'newest' ? 'selected' : '' ?>>Newest</option>
-        <option value="price" <?= $sort === 'price' ? 'selected' : '' ?>>Price</option>
-      </select>
-    </label>
-    <button type="submit" class="btn btn-soft">Apply</button>
   </form>
 
   <?php if (!$error && !$rooms): ?>
-    <div class="card">No rooms match your search.</div>
+    <div class="rooms-empty">
+      <span class="rooms-empty-icon"><?= icon('rooms') ?></span>
+      <h3>No rooms match your search</h3>
+      <p>Try a different search, or clear the filters to see every room.</p>
+      <a class="btn btn-primary" href="rooms.php">Clear filters</a>
+    </div>
   <?php endif; ?>
 
   <?php if ($rooms): ?>
-    <div class="room-grid">
+    <div class="rooms-grid">
       <?php foreach ($rooms as $room): ?>
         <?php
         $id = (int)$room['id'];
-        $status = in_array($room['status'], ['available', 'full', 'maintenance'], true)
-            ? $room['status'] : 'available';
+        $roomTitle = trim((string)$room['title']) !== '' ? trim((string)$room['title']) : 'Room ' . $id;
+        $roomAddress = trim((string)$room['address']);
         $roomAmenities = $cardAmenities[$id] ?? [];
         $shownAmenities = array_slice($roomAmenities, 0, 3);
         $extraAmenities = count($roomAmenities) - count($shownAmenities);
+        $beds = max(0, (int)$room['capacity']);
+        $pricePerBed = room_price_per_bed($room, $beds);
+        $wholePrice = (float)($room['price_per_month'] ?? 0);
         ?>
-        <article class="card room-card">
-          <?php if (!empty($room['cover'])): ?>
-            <a href="room.php?id=<?= $id ?>">
-              <img src="<?= h($room['cover']) ?>" alt="<?= h($room['title']) ?>" loading="lazy">
-            </a>
-          <?php endif; ?>
-          <h2><a href="room.php?id=<?= $id ?>"><?= h($room['title'] !== '' ? $room['title'] : 'Room ' . $id) ?></a></h2>
-          <p><?= icon('pin') ?><?= h($room['address']) ?></p>
-          <p>PHP <?= h(number_format((float)$room['price_per_month'], 2)) ?>/month ·
-             <?= icon('users') ?><?= (int)$room['capacity'] ?> guests</p>
-          <?php if ($shownAmenities): ?>
-            <ul class="room-card-amenities" aria-label="Amenities">
-              <?php foreach ($shownAmenities as $amenity): ?>
-                <li class="room-card-amenity" title="<?= h((string)$amenity['label']) ?>" aria-label="<?= h((string)$amenity['label']) ?>">
-                  <?= icon((string)$amenity['icon']) ?>
-                </li>
-              <?php endforeach; ?>
-              <?php if ($extraAmenities > 0): ?>
-                <li class="room-card-amenity-more">+<?= $extraAmenities ?></li>
+        <a class="room-card-link" href="room.php?id=<?= $id ?>" aria-label="<?= h($roomTitle) ?>">
+          <article class="card room-card">
+            <div class="room-card-media">
+              <span class="room-card-placeholder" aria-hidden="true"><?= icon('rooms') ?></span>
+              <?php if (!empty($room['cover'])): ?>
+                <img src="<?= h($room['cover']) ?>" alt="<?= h($roomTitle) ?>" width="800" height="600"
+                     loading="lazy" onerror="this.hidden=true">
               <?php endif; ?>
-            </ul>
-          <?php endif; ?>
-          <span class="badge <?= h($badges[$status]) ?>"><?= h(ucfirst($status)) ?></span>
-        </article>
+            </div>
+            <div class="room-card-body">
+              <h2><?= h($roomTitle) ?></h2>
+              <p class="room-card-address"><?= icon('pin') ?><?php if ($roomAddress !== ''): ?><span><?= h($roomAddress) ?></span><?php else: ?><span class="room-card-address-empty">Address not set</span><?php endif; ?></p>
+              <p class="room-card-price">
+                <strong><?= h(format_room_price($pricePerBed)) ?></strong>
+                <?php if ($pricePerBed !== null): ?><span class="room-card-price-unit">/ bed / month</span><?php endif; ?>
+              </p>
+              <?php if ($wholePrice > 0): ?>
+                <p class="room-card-price-room"><?= h(format_room_price($wholePrice)) ?> per room</p>
+              <?php endif; ?>
+              <p class="room-card-beds"><?= icon('bed') ?><span><?= $beds ?> <?= $beds === 1 ? 'bed' : 'beds' ?></span></p>
+              <?php if ($shownAmenities): ?>
+                <ul class="room-card-amenities" aria-label="Amenities">
+                  <?php foreach ($shownAmenities as $amenity): ?>
+                    <li class="room-card-amenity">
+                      <?= icon((string)$amenity['icon']) ?>
+                      <span><?= h((string)$amenity['label']) ?></span>
+                    </li>
+                  <?php endforeach; ?>
+                  <?php if ($extraAmenities > 0): ?>
+                    <li class="room-card-amenity-more">+<?= $extraAmenities ?> more</li>
+                  <?php endif; ?>
+                </ul>
+              <?php endif; ?>
+              <p class="room-card-approved"><?= icon('approve') ?><span>Approved by admin</span></p>
+              <span class="btn btn-primary room-card-view">View room</span>
+            </div>
+          </article>
+        </a>
       <?php endforeach; ?>
     </div>
 
@@ -232,4 +322,5 @@ $pageQuery = static function (int $target) use ($q, $maxPriceRaw, $minCapacityRa
       </nav>
     <?php endif; ?>
   <?php endif; ?>
+  </div><!-- /.rooms-wrap -->
 <?php require_once __DIR__ . '/includes/footer.php'; ?>
