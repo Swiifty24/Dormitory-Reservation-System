@@ -1722,7 +1722,7 @@ body[data-page="account"] .page-title-band p {
 .post-room-form .field { margin-bottom: 1.25rem; }
 .post-room-form .field > label,
 .post-room-form legend { display: block; margin-bottom: .45rem; font-size: 1rem; font-weight: 600; color: var(--text); }
-.post-room-form .field input,
+.post-room-form .field input:not([type="file"]):not([type="checkbox"]),
 .post-room-form .field select,
 .post-room-form .field textarea {
     width: 100%; min-height: 48px; margin-top: 0;
@@ -1752,21 +1752,10 @@ body[data-page="account"] .page-title-band p {
 }
 .photo-upload .ic { width: 26px; height: 26px; color: var(--primary-dark); flex-shrink: 0; }
 .photo-upload.is-dragging { background: var(--pastel); }
-.photo-upload-input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.post-room-form .photo-upload-input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.post-room-form .listing-photo-grid[hidden],
+.post-room-form .photo-upload[hidden] { display: none; }
 .post-room-form .field:has(.photo-upload-input:focus-visible) .photo-upload { outline: 3px solid var(--primary-dark); outline-offset: 2px; }
-.photo-preview-grid { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: .75rem; }
-.photo-preview { display: flex; flex-direction: column; gap: .35rem; width: 120px; margin: 0; }
-.photo-preview img { width: 120px; height: 90px; object-fit: cover; border-radius: 8px; display: block; }
-.photo-preview-remove { min-height: 44px; padding: .4rem .6rem; }
-.listing-photo { position: relative; }
-.photo-cover-badge {
-    position: absolute; top: .6rem; left: .6rem;
-    padding: .15rem .55rem; border-radius: 999px;
-    background: var(--primary-dark); color: #fff;
-    font-size: .8125rem; font-weight: 700;
-}
-.photo-remove-toggle { align-items: center; gap: .4rem; min-height: 44px; font-weight: 600; }
-.photo-remove-toggle input { width: 20px; height: 20px; }
 
 .post-review { border: 1px solid var(--border); border-radius: 12px; background: var(--bg-alt); padding: 1rem 1.25rem; margin: 1.25rem 0 0; }
 .post-review h3 { margin: 0 0 .75rem; font-size: 1.1rem; }
@@ -1906,7 +1895,9 @@ body[data-page] .home-counts > .card + .card { margin-top: 0; }
     gap: .5rem;
     align-items: end;
 }
-.nearby-row .field { margin-bottom: 0; }
+.nearby-row .field { margin-bottom: 0; min-width: 0; }
+.nearby-row .field input,
+.nearby-row .field select { min-width: 0; max-width: 100%; }
 .nearby-remove { white-space: nowrap; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
 .actions form { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin: 0; }
@@ -2692,7 +2683,36 @@ th, td { padding: .75rem; border-bottom: 1px solid var(--border); }
     transition: transform 0.9s ease-in-out;
     will-change: transform;
 }
-.room-carousel-slide { flex: 0 0 100%; height: 100%; }
+.room-carousel-slide { position: relative; flex: 0 0 100%; height: 100%; }
+.room-carousel-slide[hidden],
+.room-thumbs li[hidden] { display: none; }
+.room-area-chip {
+    position: absolute;
+    top: .75rem;
+    left: .75rem;
+    padding: .2rem .65rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .92);
+    color: #8E2250;
+    font-size: .8125rem;
+    font-weight: 700;
+}
+.room-area-filters { display: flex; flex-wrap: wrap; gap: .5rem; margin: .6rem 0 .75rem; }
+.room-area-pill {
+    min-height: 44px;
+    padding: .4rem .95rem;
+    border: 1.5px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: .9375rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+.room-area-pill:hover { border-color: var(--primary-dark); }
+.room-area-pill.is-active { background: var(--primary-dark); border-color: var(--primary-dark); color: #fff; }
+.room-area-pill:focus-visible { outline: 3px solid var(--primary-dark); outline-offset: 2px; }
 .room-carousel-slide img {
     display: block;
     width: 100%;
@@ -3393,26 +3413,77 @@ dialog::backdrop { background: rgba(52, 22, 36, .45); }
 
 .listing-photo-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-    gap: .6rem;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: 16px;
+    margin-top: .75rem;
 }
 .listing-photo {
-    display: block;
-    padding: .3rem;
+    display: flex;
+    flex-direction: column;
+    gap: .6rem;
+    min-width: 0;
+    margin: 0;
+    padding: .6rem;
+    background: #fff;
     border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: 14px;
+}
+.listing-photo-media {
+    position: relative;
+    aspect-ratio: 4 / 3;
+    overflow: hidden;
+    border-radius: 10px;
     background: var(--bg-alt);
 }
-.listing-photo img {
-    width: 100%;
-    height: 90px;
-    object-fit: cover;
-    border-radius: calc(var(--radius) - 2px);
+.listing-photo-media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photo-cover-badge {
+    position: absolute; top: .5rem; left: .5rem;
+    padding: .15rem .55rem; border-radius: 999px;
+    background: var(--primary-dark); color: #fff;
+    font-size: .8125rem; font-weight: 700;
 }
-.listing-photo span {
-    display: flex;
+.photo-area-field { display: block; font-size: .9375rem; font-weight: 600; }
+.photo-area-field select { width: 100%; min-height: 44px; margin-top: .25rem; font-size: .9375rem; }
+
+/* Remove control: the native checkbox stays (works without JS) but hidden */
+.photo-remove-toggle { position: relative; display: block; margin-top: auto; }
+.photo-remove-toggle input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
+.photo-remove-button {
+    display: inline-flex;
     align-items: center;
-    gap: .35rem;
-    padding: .35rem .2rem 0;
-    font-size: .8rem;
+    justify-content: center;
+    gap: .4rem;
+    width: 100%;
+    min-height: 44px;
+    padding: .4rem .8rem;
+    border: 1.5px solid #b3261e;
+    border-radius: 8px;
+    background: #fff;
+    color: #b3261e;
+    font: inherit;
+    font-size: .9375rem;
+    font-weight: 600;
+    cursor: pointer;
 }
+.photo-remove-button .ic { width: 16px; height: 16px; }
+.photo-remove-toggle:has(input:focus-visible) .photo-remove-button { outline: 3px solid #b3261e; outline-offset: 2px; }
+.photo-remove-undo { display: none; }
+.listing-photo:has(input:checked) { opacity: .5; }
+.listing-photo:has(input:checked) .photo-remove-text { display: none; }
+.listing-photo:has(input:checked) .photo-remove-undo { display: inline; }
+
+/* Dashed "+ Add photo" card, same size as the photo cards */
+.photo-add-card {
+    align-items: center;
+    justify-content: center;
+    gap: .5rem;
+    min-height: 180px;
+    border: 2px dashed var(--primary-dark);
+    background: var(--bg-alt);
+    color: var(--primary-dark);
+    font-weight: 700;
+    text-align: center;
+    cursor: pointer;
+}
+.photo-add-card .ic { width: 28px; height: 28px; }
+.photo-add-card:hover { background: var(--pastel); }

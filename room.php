@@ -8,6 +8,7 @@
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/price.php';
 require_once __DIR__ . '/includes/availability.php';
+require_once __DIR__ . '/includes/photo_areas.php';
 
 $pageTitle = 'Room not found';
 $pageSubtitle = '';
@@ -91,6 +92,7 @@ try {
 
 $room = null;
 $photos = [];
+$photoAreaCounts = [];
 if ($pdo) {
     try {
         $stmt = $pdo->prepare(
@@ -107,17 +109,39 @@ if ($pdo) {
     }
     if ($room) {
         try {
-            $photoStmt = $pdo->prepare(
-                'SELECT file_path FROM room_photos WHERE room_id = ? ORDER BY sort_order, id'
-            );
-            $photoStmt->execute([$id]);
-            $photos = array_values(array_filter(
-                $photoStmt->fetchAll(PDO::FETCH_COLUMN),
-                static fn($p) => is_string($p) && trim($p) !== ''
-            ));
+            try {
+                $photoStmt = $pdo->prepare(
+                    'SELECT file_path, area FROM room_photos WHERE room_id = ? ORDER BY sort_order, id'
+                );
+                $photoStmt->execute([$id]);
+                $rawPhotos = $photoStmt->fetchAll(PDO::FETCH_ASSOC);
+            } catch (Throwable $areaError) {
+                // Before the area migration runs, fall back to the old column.
+                $photoStmt = $pdo->prepare(
+                    'SELECT file_path FROM room_photos WHERE room_id = ? ORDER BY sort_order, id'
+                );
+                $photoStmt->execute([$id]);
+                $rawPhotos = $photoStmt->fetchAll(PDO::FETCH_ASSOC);
+            }
+            $photos = [];
+            foreach ($rawPhotos as $rawPhoto) {
+                $path = (string)($rawPhoto['file_path'] ?? '');
+                if (trim($path) === '') {
+                    continue;
+                }
+                $photos[] = [
+                    'path'  => $path,
+                    'area'  => normalize_photo_area($rawPhoto['area'] ?? 'other'),
+                ];
+            }
         } catch (Throwable $e) {
             error_log('room photos query failed: ' . $e->getMessage());
             $photos = [];
+        }
+        // Areas this room actually has photos for (for the filter pills).
+        $photoAreaCounts = [];
+        foreach ($photos as $photo) {
+            $photoAreaCounts[$photo['area']] = ($photoAreaCounts[$photo['area']] ?? 0) + 1;
         }
     }
 }
@@ -374,10 +398,11 @@ require_once __DIR__ . '/includes/header.php';
           <div class="room-carousel-viewport">
             <ul class="room-carousel-track" data-track>
               <?php foreach ($photos as $i => $photo): ?>
-                <li class="room-carousel-slide">
-                  <img src="<?= h(room_photo_src($photo)) ?>"
+                <li class="room-carousel-slide" data-area="<?= h($photo['area']) ?>">
+                  <img src="<?= h(room_photo_src($photo['path'])) ?>"
                        alt="<?= h($roomTitle) ?> — photo <?= $i + 1 ?>"
                        <?= $i === 0 ? '' : 'loading="lazy"' ?>>
+                  <span class="room-area-chip"><?= h(photo_area_label($photo['area'])) ?></span>
                 </li>
               <?php endforeach; ?>
             </ul>
@@ -387,12 +412,22 @@ require_once __DIR__ . '/includes/header.php';
             <?php endif; ?>
           </div>
           <p class="room-carousel-counter" aria-live="polite"><span data-current>1</span> / <span data-total><?= count($photos) ?></span></p>
+          <?php if (count($photoAreaCounts) > 0): ?>
+            <div class="room-area-filters" role="group" aria-label="Filter photos by area">
+              <button type="button" class="room-area-pill is-active" data-area-filter="all" aria-pressed="true">All</button>
+              <?php foreach (photo_areas() as $areaValue => $areaLabel): ?>
+                <?php if (!empty($photoAreaCounts[$areaValue])): ?>
+                  <button type="button" class="room-area-pill" data-area-filter="<?= h($areaValue) ?>" aria-pressed="false"><?= h($areaLabel) ?></button>
+                <?php endif; ?>
+              <?php endforeach; ?>
+            </div>
+          <?php endif; ?>
           <?php if (count($photos) > 1): ?>
             <ul class="room-thumbs" data-thumbs>
               <?php foreach ($photos as $i => $photo): ?>
                 <li>
-                  <button type="button" class="room-thumb<?= $i === 0 ? ' is-active' : '' ?>" data-index="<?= $i ?>" aria-label="Show photo <?= $i + 1 ?>">
-                    <img src="<?= h(room_photo_src($photo)) ?>" alt="" loading="lazy">
+                  <button type="button" class="room-thumb<?= $i === 0 ? ' is-active' : '' ?>" data-index="<?= $i ?>" data-area="<?= h($photo['area']) ?>" aria-label="Show photo <?= $i + 1 ?>">
+                    <img src="<?= h(room_photo_src($photo['path'])) ?>" alt="" loading="lazy">
                   </button>
                 </li>
               <?php endforeach; ?>
@@ -737,7 +772,7 @@ require_once __DIR__ . '/includes/header.php';
   document.querySelectorAll('[data-carousel]').forEach(function (root) {
     var track = root.querySelector('[data-track]');
     if (!track) return; // no photos → placeholder, nothing to wire
-    var slides = track.children;
+    var slides = Array.prototype.slice.call(track.children);
     var total = slides.length;
     if (total < 1) return;
 
@@ -746,7 +781,16 @@ require_once __DIR__ . '/includes/header.php';
 
     var current = 0;
     var currentEl = root.querySelector('[data-current]');
-    var thumbs = root.querySelectorAll('[data-thumbs] .room-thumb');
+    var totalEl = root.querySelector('[data-total]');
+    var thumbs = Array.prototype.slice.call(root.querySelectorAll('[data-thumbs] .room-thumb'));
+    var filterButtons = Array.prototype.slice.call(root.querySelectorAll('[data-area-filter]'));
+
+    function visibleSlides() {
+      return slides.filter(function (slide) { return !slide.hidden; });
+    }
+    function visibleThumbs() {
+      return thumbs.filter(function (thumb) { return !thumb.hidden; });
+    }
 
     var timer = null;
     var userPauseUntil = 0;
@@ -779,10 +823,16 @@ require_once __DIR__ . '/includes/header.php';
     }
 
     function show(index) {
+      var visible = visibleSlides();
+      if (!visible.length) return;
+      total = visible.length;
       current = (index + total) % total;
       track.style.transform = 'translateX(' + (-current * 100) + '%)';
       if (currentEl) currentEl.textContent = String(current + 1);
-      thumbs.forEach(function (thumb, i) { thumb.classList.toggle('is-active', i === current); });
+      if (totalEl) totalEl.textContent = String(total);
+      var visibleThumbList = visibleThumbs();
+      thumbs.forEach(function (thumb) { thumb.classList.remove('is-active'); });
+      if (visibleThumbList[current]) visibleThumbList[current].classList.add('is-active');
     }
 
     var prev = root.querySelector('[data-prev]');
@@ -791,7 +841,34 @@ require_once __DIR__ . '/includes/header.php';
     if (next) next.addEventListener('click', function () { show(current + 1); userPause(); });
 
     thumbs.forEach(function (thumb) {
-      thumb.addEventListener('click', function () { show(parseInt(thumb.dataset.index, 10) || 0); userPause(); });
+      thumb.addEventListener('click', function () {
+        var index = visibleThumbs().indexOf(thumb);
+        show(index < 0 ? 0 : index);
+        userPause();
+      });
+    });
+
+    // Area filter pills: show only photos of the chosen area (all by default).
+    filterButtons.forEach(function (button) {
+      button.addEventListener('click', function () {
+        var area = button.dataset.areaFilter || 'all';
+        var isAll = area === 'all';
+        filterButtons.forEach(function (other) {
+          var on = other === button;
+          other.classList.toggle('is-active', on);
+          other.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        slides.forEach(function (slide) {
+          slide.hidden = !isAll && slide.dataset.area !== area;
+        });
+        thumbs.forEach(function (thumb) {
+          var hide = !isAll && thumb.dataset.area !== area;
+          thumb.hidden = hide;
+          if (thumb.parentElement) thumb.parentElement.hidden = hide;
+        });
+        show(0);
+        userPause();
+      });
     });
 
     // Arrow keys

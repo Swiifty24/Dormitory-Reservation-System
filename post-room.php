@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/activity.php';
+require_once __DIR__ . '/includes/photo_areas.php';
 require_login();
 
 const PH_LAT_MIN = 4.5;
@@ -100,11 +101,20 @@ if ($isEdit) {
         $stmt->execute([(int)$editRoom['id']]);
         $nearbyRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-        $stmt = $pdo->prepare(
-            'SELECT id, file_path FROM room_photos WHERE room_id = ? ORDER BY sort_order, id'
-        );
-        $stmt->execute([(int)$editRoom['id']]);
-        $editPhotos = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        try {
+            $stmt = $pdo->prepare(
+                'SELECT id, file_path, area FROM room_photos WHERE room_id = ? ORDER BY sort_order, id'
+            );
+            $stmt->execute([(int)$editRoom['id']]);
+            $editPhotos = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $areaError) {
+            // Before the area migration runs, fall back to the old columns.
+            $stmt = $pdo->prepare(
+                'SELECT id, file_path FROM room_photos WHERE room_id = ? ORDER BY sort_order, id'
+            );
+            $stmt->execute([(int)$editRoom['id']]);
+            $editPhotos = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        }
     } catch (Throwable $e) {
         error_log('edit extras load failed: ' . $e->getMessage());
     }
@@ -247,6 +257,11 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $removePhotoIds = [];
         $keepPhotos = [];
         $removePhotos = [];
+        $existingAreaUpdates = []; // photo id => whitelisted area
+        $postedAreas = $_POST['area'] ?? [];
+        if (!is_array($postedAreas)) {
+            $postedAreas = [];
+        }
 
         if ($isEdit) {
             $existingPhotoById = [];
@@ -264,11 +279,19 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
             $removePhotoIds = array_values(array_unique($removePhotoIds));
+            $postedExistingAreas = $_POST['existing_area'] ?? [];
+            if (!is_array($postedExistingAreas)) {
+                $postedExistingAreas = [];
+            }
             foreach ($editPhotos as $photo) {
                 if (in_array((int)$photo['id'], $removePhotoIds, true)) {
                     $removePhotos[] = $photo;
                 } else {
                     $keepPhotos[] = $photo;
+                    // Anything outside the whitelist is saved as 'other'.
+                    $existingAreaUpdates[(int)$photo['id']] = normalize_photo_area(
+                        $postedExistingAreas[(int)$photo['id']] ?? ($photo['area'] ?? 'other')
+                    );
                 }
             }
         }
@@ -281,8 +304,8 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!is_array($names)) {
             $names = [];
         }
-        if (count($names) > 4) {
-            $errors[] = 'You can upload up to 4 new photos.';
+        if (count($names) > 10) {
+            $errors[] = 'You can upload up to 10 new photos.';
         }
         if (!$errors) {
             $finfo = finfo_open(FILEINFO_MIME_TYPE);
@@ -307,14 +330,19 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     $errors[] = 'Only JPG and PNG photos are allowed.';
                     continue;
                 }
-                $uploads[] = ['tmp' => $tmp, 'ext' => $allowed[$mime]];
+                // area[] is submitted in the same order as the files.
+                $uploads[] = [
+                    'tmp' => $tmp,
+                    'ext' => $allowed[$mime],
+                    'area' => normalize_photo_area($postedAreas[$i] ?? 'other'),
+                ];
             }
             if ($finfo !== false) {
                 finfo_close($finfo);
             }
         }
-        if ($isEdit && count($keepPhotos) + count($uploads) > 4) {
-            $errors[] = 'A listing can have at most 4 photos.';
+        if ($isEdit && count($keepPhotos) + count($uploads) > 10) {
+            $errors[] = 'A listing can have at most 10 photos.';
         }
 
         if (!$errors && !$pdo) {
@@ -409,7 +437,7 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         mkdir($dir, 0755, true);
                     }
                     $photoStmt = $pdo->prepare(
-                        'INSERT INTO room_photos (room_id, file_path, sort_order) VALUES (?, ?, ?)'
+                        'INSERT INTO room_photos (room_id, file_path, sort_order, area) VALUES (?, ?, ?, ?)'
                     );
                     foreach ($uploads as $i => $upload) {
                         $name = bin2hex(random_bytes(16)) . $upload['ext'];
@@ -418,7 +446,7 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             throw new RuntimeException('photo move failed');
                         }
                         $moved[] = $path;
-                        $photoStmt->execute([$roomId, 'uploads/' . $name, $i + 1]);
+                        $photoStmt->execute([$roomId, 'uploads/' . $name, $i + 1, $upload['area']]);
                     }
                 }
 
@@ -452,7 +480,7 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                     $sortOrder = count($keepPhotos);
                     $insertPhoto = $pdo->prepare(
-                        'INSERT INTO room_photos (room_id, file_path, sort_order) VALUES (?, ?, ?)'
+                        'INSERT INTO room_photos (room_id, file_path, sort_order, area) VALUES (?, ?, ?, ?)'
                     );
                     foreach ($uploads as $upload) {
                         $name = bin2hex(random_bytes(16)) . $upload['ext'];
@@ -465,7 +493,15 @@ if ($canSubmit && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         }
                         $moved[] = $path;
                         $sortOrder++;
-                        $insertPhoto->execute([$roomId, 'uploads/' . $name, $sortOrder]);
+                        $insertPhoto->execute([$roomId, 'uploads/' . $name, $sortOrder, $upload['area']]);
+                    }
+
+                    // Area changes on photos that stay.
+                    $updateArea = $pdo->prepare(
+                        'UPDATE room_photos SET area = ? WHERE id = ? AND room_id = ?'
+                    );
+                    foreach ($existingAreaUpdates as $photoId => $areaValue) {
+                        $updateArea->execute([$areaValue, $photoId, $roomId]);
                     }
                 }
 
@@ -567,7 +603,8 @@ require_once __DIR__ . '/includes/header.php';
   <?php if (!$canSubmit): ?>
     <div class="card"><a class="btn btn-soft" href="my-listings.php">Back to my listings</a></div>
   <?php else: ?>
-  <form class="card post-room-form" id="postRoomForm" method="post" enctype="multipart/form-data" data-default-step="<?= $activeStep ?>">
+  <form class="card post-room-form" id="postRoomForm" method="post" enctype="multipart/form-data" data-default-step="<?= $activeStep ?>"
+        data-photo-areas="<?= h((string)json_encode(photo_areas(), JSON_HEX_APOS | JSON_HEX_QUOT)) ?>">
     <input type="hidden" name="csrf_token" value="<?= h(csrf_token()) ?>">
     <?php if ($isEdit): ?>
       <input type="hidden" name="room_id" value="<?= (int)$editRoom['id'] ?>">
@@ -725,32 +762,43 @@ require_once __DIR__ . '/includes/header.php';
       <h2 id="postStep4Title">Photos &amp; review</h2>
 
       <?php if ($isEdit && $editPhotos): ?>
-        <fieldset class="field">
-          <legend>Current photos</legend>
-          <p class="field-hint">The first photo is the cover. Tick Remove on any photo you want to delete.</p>
+        <section class="photo-block" aria-labelledby="currentPhotosTitle">
+          <h3 class="photo-block-title" id="currentPhotosTitle">Current photos (<?= count($editPhotos) ?>)</h3>
+          <p class="field-hint">The first photo is the cover. Choose an area for each photo.</p>
           <div class="listing-photo-grid">
             <?php foreach ($editPhotos as $photoIndex => $photo): ?>
-              <label class="listing-photo">
-                <img src="<?= h('/' . ltrim((string)$photo['file_path'], '/')) ?>" alt="Room photo" loading="lazy">
-                <?php if ($photoIndex === 0): ?><span class="photo-cover-badge">Cover</span><?php endif; ?>
-                <span class="photo-remove-toggle">
+              <div class="listing-photo">
+                <div class="listing-photo-media">
+                  <img src="<?= h('/' . ltrim((string)$photo['file_path'], '/')) ?>" alt="Room photo" loading="lazy">
+                  <?php if ($photoIndex === 0): ?><span class="photo-cover-badge">Cover</span><?php endif; ?>
+                </div>
+                <label class="photo-area-field" for="existing-area-<?= (int)$photo['id'] ?>">Area
+                  <select id="existing-area-<?= (int)$photo['id'] ?>" name="existing_area[<?= (int)$photo['id'] ?>]">
+                    <?php foreach (photo_areas() as $areaValue => $areaLabel): ?>
+                      <option value="<?= h($areaValue) ?>"<?= normalize_photo_area($photo['area'] ?? 'other') === $areaValue ? ' selected' : '' ?>><?= h($areaLabel) ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                </label>
+                <label class="photo-remove-toggle">
                   <input type="checkbox" name="remove_photos[]" value="<?= (int)$photo['id'] ?>" data-existing-photo-remove>
-                  Remove
-                </span>
-              </label>
+                  <span class="photo-remove-button"><?= icon('decline') ?><span class="photo-remove-text">Remove</span><span class="photo-remove-undo">Will be removed - tap to undo</span></span>
+                </label>
+              </div>
             <?php endforeach; ?>
           </div>
-        </fieldset>
+        </section>
       <?php endif; ?>
 
-      <div class="field">
-        <label for="room-photos"><?= $isEdit ? 'Add photos' : 'Photos' ?> (JPG or PNG, up to 4 total, 2 MB each)</label>
+      <div class="field photo-block">
+        <label for="room-photos"><?= $isEdit ? 'Add photos' : 'Photos' ?> (JPG or PNG, up to 10 total, 2 MB each)</label>
         <label class="photo-upload" for="room-photos">
           <?= icon('plus') ?>
           <span><strong>Choose photos</strong><br>or drop them here — first photo is the cover</span>
         </label>
         <input type="file" id="room-photos" class="photo-upload-input" name="photos[]" accept="image/jpeg,image/png" multiple aria-describedby="err-photos photo-count">
-        <div class="photo-preview-grid" data-photo-previews></div>
+        <div class="listing-photo-grid" data-photo-previews></div>
+        <template id="photo-remove-icon-template"><?= icon('decline') ?></template>
+        <template id="photo-add-icon-template"><?= icon('plus') ?></template>
         <p class="field-hint" id="photo-count" data-photo-count></p>
         <p class="field-error" id="err-photos" role="alert" hidden></p>
       </div>
@@ -938,11 +986,11 @@ require_once __DIR__ . '/includes/header.php';
         if (message) ok = false;
       });
     } else if (step === 4) {
-      var files = photoInput.files ? Array.prototype.slice.call(photoInput.files) : [];
+      var files = pendingFiles;
       var total = keptPhotoCount() + files.length;
       var msg = '';
-      if (total > 4) {
-        msg = 'A listing can have at most 4 photos.';
+      if (total > 10) {
+        msg = 'A listing can have at most 10 photos.';
       } else {
         for (var i = 0; i < files.length; i++) {
           if (files[i].type !== 'image/jpeg' && files[i].type !== 'image/png') {
@@ -1009,38 +1057,125 @@ require_once __DIR__ . '/includes/header.php';
   }
   function updatePhotoCount() {
     if (!photoCountEl) return;
-    var files = photoInput.files ? photoInput.files.length : 0;
-    var total = keptPhotoCount() + files;
-    photoCountEl.textContent = total + ' of 4 photos (first photo is the cover)';
+    var total = keptPhotoCount() + pendingFiles.length;
+    photoCountEl.textContent = total + ' of 10 photos (first photo is the cover)';
+  }
+  var pendingFiles = []; // chosen new files, appended (never replaced)
+  var pendingAreas = []; // area[] value per pending file, same order
+  var photoAreaOptions = [];
+  try { photoAreaOptions = JSON.parse(form.dataset.photoAreas || '{}'); } catch (err) { photoAreaOptions = {}; }
+  var existingPhotoCards = form.querySelectorAll('[data-existing-photo-remove]').length;
+  var dropZone = form.querySelector('.photo-upload');
+
+  // Rebuild the input's FileList from the pending array, so the single form
+  // submission carries every file in the order shown.
+  function rebuildPhotoInput() {
+    if (!photoInput || typeof DataTransfer !== 'function') return;
+    var transfer = new DataTransfer();
+    pendingFiles.forEach(function (file) { transfer.items.add(file); });
+    photoInput.files = transfer.files;
+  }
+  function addFiles(fileList) {
+    if (!fileList || !fileList.length) return;
+    var rejected = [];
+    Array.prototype.slice.call(fileList).forEach(function (file) {
+      var duplicate = pendingFiles.some(function (kept) {
+        return kept.name === file.name && kept.size === file.size && kept.lastModified === file.lastModified;
+      });
+      if (duplicate) return; // already chosen
+      if (file.type !== 'image/jpeg' && file.type !== 'image/png') {
+        rejected.push(file.name + ' was skipped: only JPG and PNG photos are allowed.');
+        return;
+      }
+      if (file.size <= 0 || file.size > 2 * 1024 * 1024) {
+        rejected.push(file.name + ' was skipped: each photo must be under 2 MB.');
+        return;
+      }
+      var allowed = 10 - (keptPhotoCount() + pendingFiles.length);
+      if (allowed <= 0) {
+        rejected.push(file.name + ' was skipped: you can add 0 more photos (10 maximum).');
+        return;
+      }
+      pendingFiles.push(file);
+      pendingAreas.push('other');
+    });
+    rebuildPhotoInput();
+    renderPreviews();
+    updateReview();
+    setError('err-photos', rejected.join(' '));
   }
   function renderPreviews() {
-    if (!previewsEl || !photoInput.files) return;
+    if (!previewsEl) return;
     previewsEl.innerHTML = '';
-    Array.prototype.slice.call(photoInput.files).forEach(function (file, index) {
+    var hasCards = existingPhotoCards > 0 || pendingFiles.length > 0;
+    var total = keptPhotoCount() + pendingFiles.length;
+    previewsEl.hidden = !hasCards;
+    if (dropZone) dropZone.hidden = hasCards;
+
+    pendingFiles.forEach(function (file, index) {
       var figure = document.createElement('figure');
-      figure.className = 'photo-preview';
+      figure.className = 'listing-photo photo-preview';
+      var media = document.createElement('div');
+      media.className = 'listing-photo-media';
       var img = document.createElement('img');
       img.src = URL.createObjectURL(file);
       img.alt = '';
       img.loading = 'lazy';
+      media.appendChild(img);
+      figure.appendChild(media);
+      var areaField = document.createElement('label');
+      areaField.className = 'photo-area-field';
+      areaField.textContent = 'Area';
+      var areaSelect = document.createElement('select');
+      areaSelect.name = 'area[]';
+      Object.keys(photoAreaOptions).forEach(function (areaValue) {
+        var option = document.createElement('option');
+        option.value = areaValue;
+        option.textContent = photoAreaOptions[areaValue];
+        areaSelect.appendChild(option);
+      });
+      areaSelect.value = pendingAreas[index] || 'other';
+      areaSelect.addEventListener('change', function () {
+        pendingAreas[index] = areaSelect.value;
+      });
+      areaField.appendChild(areaSelect);
       var remove = document.createElement('button');
       remove.type = 'button';
-      remove.className = 'photo-preview-remove';
-      remove.textContent = 'Remove';
+      remove.className = 'photo-remove-button';
+      var iconTemplate = document.getElementById('photo-remove-icon-template');
+      if (iconTemplate && iconTemplate.content) {
+        remove.appendChild(iconTemplate.content.cloneNode(true));
+      }
+      var removeText = document.createElement('span');
+      removeText.textContent = 'Remove';
+      remove.appendChild(removeText);
       remove.setAttribute('aria-label', 'Remove photo ' + file.name);
       remove.addEventListener('click', function () {
-        var kept = Array.prototype.slice.call(photoInput.files).filter(function (_, i) { return i !== index; });
-        var transfer = new DataTransfer();
-        kept.forEach(function (f) { transfer.items.add(f); });
-        photoInput.files = transfer.files;
+        pendingFiles.splice(index, 1);
+        pendingAreas.splice(index, 1);
+        rebuildPhotoInput();
         renderPreviews();
-        updatePhotoCount();
         updateReview();
       });
-      figure.appendChild(img);
+      figure.appendChild(areaField);
       figure.appendChild(remove);
       previewsEl.appendChild(figure);
     });
+
+    // Dashed "+ Add photo" card after the previews, until 10 photos.
+    if (hasCards && total < 10) {
+      var addCard = document.createElement('label');
+      addCard.className = 'listing-photo photo-add-card';
+      addCard.setAttribute('for', 'room-photos');
+      var addIcon = document.getElementById('photo-add-icon-template');
+      if (addIcon && addIcon.content) {
+        addCard.appendChild(addIcon.content.cloneNode(true));
+      }
+      var addText = document.createElement('span');
+      addText.textContent = 'Add photo';
+      addCard.appendChild(addText);
+      previewsEl.appendChild(addCard);
+    }
     updatePhotoCount();
   }
 
@@ -1076,18 +1211,18 @@ require_once __DIR__ . '/includes/header.php';
   });
   updateAddressError(); // once on load, so autofilled values count
   form.addEventListener('change', function (event) {
-    if (event.target.name === 'amenities[]' || event.target.name === 'nearby_name[]'
-      || event.target.hasAttribute('data-existing-photo-remove')) {
+    if (event.target.name === 'amenities[]' || event.target.name === 'nearby_name[]') {
+      updateReview();
+    } else if (event.target.hasAttribute('data-existing-photo-remove')) {
+      renderPreviews(); // refresh the "N of 10" counter and the Add photo card
       updateReview();
     }
   });
   if (photoInput) {
     photoInput.addEventListener('change', function () {
       setError('err-photos', '');
-      renderPreviews();
-      updateReview();
+      addFiles(photoInput.files); // append; never replaces earlier choices
     });
-    var dropZone = form.querySelector('.photo-upload');
     if (dropZone) {
       ['dragenter', 'dragover'].forEach(function (name) {
         dropZone.addEventListener(name, function (event) {
@@ -1103,11 +1238,21 @@ require_once __DIR__ . '/includes/header.php';
       });
       dropZone.addEventListener('drop', function (event) {
         if (event.dataTransfer && event.dataTransfer.files.length) {
-          photoInput.files = event.dataTransfer.files;
-          photoInput.dispatchEvent(new Event('change'));
+          addFiles(event.dataTransfer.files);
         }
       });
     }
+    // Dropping onto the photo grid adds to the same list.
+    form.querySelectorAll('.listing-photo-grid').forEach(function (grid) {
+      grid.addEventListener('dragover', function (event) { event.preventDefault(); });
+      grid.addEventListener('drop', function (event) {
+        event.preventDefault();
+        if (event.dataTransfer && event.dataTransfer.files.length) {
+          addFiles(event.dataTransfer.files);
+        }
+      });
+    });
+    renderPreviews(); // initial state: big drop zone or cards + "Add photo"
   }
 
   // ── Find the address on the map (Nominatim, one request per action) ──

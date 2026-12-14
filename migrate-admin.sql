@@ -148,6 +148,9 @@ CREATE TABLE IF NOT EXISTS nearby_places (
 -- ── open-ended stays: check_out nullable (NULL = open-ended, check_in = move-in date) ──
 ALTER TABLE reservations MODIFY check_out DATE NULL;
 
+-- ── room photos: area label (existing rows become 'other') ──
+ALTER TABLE room_photos ADD COLUMN IF NOT EXISTS area VARCHAR(20) NOT NULL DEFAULT 'other';
+
 -- ── login attempts (rate limit) ──
 CREATE TABLE IF NOT EXISTS login_attempts (
   id           INT AUTO_INCREMENT PRIMARY KEY,
